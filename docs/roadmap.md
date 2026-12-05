@@ -286,14 +286,14 @@ The roadmap is strictly guided by the architectural invariants defined in `docs/
 
 #### Milestone 2.5: Capability-Based Lua Plugin Engine
 
-- [ ] Embed pure-Go Lua VM (`github.com/yuin/gopher-lua`). Zero CGO, no WASM overhead.
-- [ ] Establish strict capability isolation: Lua code has **zero** direct access to Go memory or OS primitives.
-- [ ] Implement Lua Capability API bindings (`plugins/lua`):
+- [x] Embed pure-Go Lua VM (`github.com/yuin/gopher-lua`). Zero CGO, no WASM overhead.
+- [x] Establish strict capability isolation: Lua code has **zero** direct access to Go memory or OS primitives.
+- [x] Implement Lua Capability API bindings (`plugins/lua`):
   - `loki.events.on(pattern, callback)`: Listen to daemon events.
   - `loki.ui.notify(message, level)`: Send notifications to attached clients.
   - `loki.tools.register(spec, callback)`: Register custom user tools in Lua.
   - `loki.bash.execute(command)`: Capability-checked shell execution.
-- [ ] Plugin discovery and loading:
+- [x] Plugin discovery and loading:
   - Search paths: `~/.config/loki/plugins/*.lua` and `<workspace>/.loki/plugins/*.lua`.
   - Execution step limits (`SetExecutionLimit`) to prevent infinite loops.
 
