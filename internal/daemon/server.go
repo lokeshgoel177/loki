@@ -7,6 +7,7 @@ import (
 	"log/slog"
 	"net"
 	"os"
+	"path/filepath"
 	"runtime"
 	"strings"
 	"sync"
@@ -15,6 +16,7 @@ import (
 	"github.com/lokeshgoel177/loki/internal/config"
 	"github.com/lokeshgoel177/loki/internal/events"
 	"github.com/lokeshgoel177/loki/internal/ipc"
+	"github.com/lokeshgoel177/loki/internal/lsp"
 	"github.com/lokeshgoel177/loki/internal/protocol"
 	"github.com/lokeshgoel177/loki/internal/session"
 	"github.com/lokeshgoel177/loki/internal/snapshot"
@@ -23,12 +25,13 @@ import (
 
 // Server encapsulates the background agentd daemon runtime.
 type Server struct {
-	cfg       *config.Config
-	transport ipc.Transport
-	broker    *events.EventBroker
-	sessions  *session.Manager
-	clients   *ClientRegistry
+	cfg           *config.Config
+	transport     ipc.Transport
+	broker        *events.EventBroker
+	sessions      *session.Manager
+	clients       *ClientRegistry
 	store         *store.Store
+	lspMgr        *lsp.Manager
 	listener      net.Listener
 	startedAt     time.Time
 	promptHandler func(*session.Session, string)
@@ -51,6 +54,11 @@ func NewServer(cfg *config.Config, broker *events.EventBroker, transport ipc.Tra
 		broker = events.NewEventBroker()
 	}
 
+	lspCfgPath := ""
+	if cfg != nil && cfg.ConfigDir != "" {
+		lspCfgPath = filepath.Join(cfg.ConfigDir, "lsp.json")
+	}
+
 	ctx, cancel := context.WithCancel(context.Background())
 	s := &Server{
 		cfg:       cfg,
@@ -58,6 +66,7 @@ func NewServer(cfg *config.Config, broker *events.EventBroker, transport ipc.Tra
 		broker:    broker,
 		sessions:  session.NewManager(broker),
 		clients:   NewClientRegistry(),
+		lspMgr:    lsp.NewManager(lspCfgPath, 15*time.Minute),
 		ctx:       ctx,
 		cancel:    cancel,
 		conns:     make(map[net.Conn]struct{}),
@@ -116,8 +125,24 @@ func (s *Server) Start() error {
 	s.running = true
 	slog.Info("agentd started", "pid", os.Getpid(), "address", s.cfg.SocketPath)
 
-	// 5. Start background idle session eviction loop
+	// 5. Start background idle session & LSP eviction loop
 	s.sessions.StartEvictionLoop(s.ctx, time.Minute, s.cfg.IdleTimeout.Duration())
+	if s.lspMgr != nil {
+		s.wg.Add(1)
+		go func() {
+			defer s.wg.Done()
+			t := time.NewTicker(time.Minute)
+			defer t.Stop()
+			for {
+				select {
+				case <-s.ctx.Done():
+					return
+				case <-t.C:
+					s.lspMgr.EvictIdle()
+				}
+			}
+		}()
+	}
 
 	// 6. Start accept loop
 	s.wg.Add(1)
@@ -156,6 +181,10 @@ func (s *Server) Stop() error {
 	// Remove PID file
 	if err := RemovePID(s.cfg.PIDFile()); err != nil {
 		slog.Warn("failed to remove PID file during shutdown", "error", err)
+	}
+
+	if s.lspMgr != nil {
+		s.lspMgr.Close()
 	}
 
 	if s.store != nil {
@@ -274,7 +303,11 @@ func (s *Server) dispatchEnvelope(fc *protocol.FramedConn, env *protocol.Message
 			_ = json.Unmarshal(env.Params, &params)
 		}
 		sess := s.sessions.CreateSession(params.WorkingDir, params.GitBranch)
-		if s.store != nil {
+		if s.lspMgr != nil {
+		s.lspMgr.Close()
+	}
+
+	if s.store != nil {
 			_ = s.store.UpsertSession(s.ctx, store.SessionRecord{
 				ID:         sess.ID,
 				WorkingDir: params.WorkingDir,
@@ -331,7 +364,11 @@ func (s *Server) dispatchEnvelope(fc *protocol.FramedConn, env *protocol.Message
 		}
 
 		var messages []store.MessageRecord
-		if s.store != nil {
+		if s.lspMgr != nil {
+		s.lspMgr.Close()
+	}
+
+	if s.store != nil {
 			messages, _ = s.store.ListMessages(s.ctx, params.SessionID)
 		}
 		var replay []*protocol.MessageEnvelope
@@ -360,7 +397,11 @@ func (s *Server) dispatchEnvelope(fc *protocol.FramedConn, env *protocol.Message
 			Active     bool   `json:"active"`
 		}
 		byID := make(map[string]sessionSummary)
-		if s.store != nil {
+		if s.lspMgr != nil {
+		s.lspMgr.Close()
+	}
+
+	if s.store != nil {
 			if recs, err := s.store.ListSessions(s.ctx); err == nil {
 				for _, r := range recs {
 					byID[r.ID] = sessionSummary{
@@ -395,7 +436,11 @@ func (s *Server) dispatchEnvelope(fc *protocol.FramedConn, env *protocol.Message
 		if err := s.sessions.Terminate(params.SessionID); err != nil {
 			return writeErr(protocol.ErrCodeInvalidParams, err.Error())
 		}
-		if s.store != nil {
+		if s.lspMgr != nil {
+		s.lspMgr.Close()
+	}
+
+	if s.store != nil {
 			if rec, err := s.store.GetSession(s.ctx, params.SessionID); err == nil {
 				rec.State = string(session.StateTerminated)
 				_ = s.store.UpsertSession(s.ctx, *rec)
@@ -411,7 +456,11 @@ func (s *Server) dispatchEnvelope(fc *protocol.FramedConn, env *protocol.Message
 			return writeErr(protocol.ErrCodeInvalidParams, "session_id is required")
 		}
 		var messages []store.MessageRecord
-		if s.store != nil {
+		if s.lspMgr != nil {
+		s.lspMgr.Close()
+	}
+
+	if s.store != nil {
 			messages, _ = s.store.ListMessages(s.ctx, params.SessionID)
 		}
 		return writeResult(messages)
@@ -707,6 +756,10 @@ func (s *Server) resolveSessionWorkingDir(sessionID string) string {
 	if sess, ok := s.sessions.Get(sessionID); ok && sess.WorkingDir != "" {
 		return sess.WorkingDir
 	}
+	if s.lspMgr != nil {
+		s.lspMgr.Close()
+	}
+
 	if s.store != nil {
 		if rec, err := s.store.GetSession(s.ctx, sessionID); err == nil {
 			return rec.WorkingDir

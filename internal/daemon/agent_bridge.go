@@ -387,6 +387,17 @@ func (s *Server) runSessionPrompt(sess *session.Session, prompt string) {
 
 		agentsMD, _, _ := lokictx.LoadAgentsMD(sess.WorkingDir, sess.WorkingDir, s.cfg.ConfigDir)
 		reg := tools.NewDefaultRegistry(sess.WorkingDir)
+		if s.lspMgr != nil {
+			reg.Register(tools.NewLspTool(sess.WorkingDir, s.lspMgr))
+			workDir := sess.WorkingDir
+			reg.AddPostWriteHook(func(ctx context.Context, filePath string) string {
+				diag := s.lspMgr.PostEditDiagnostics(ctx, workDir, filePath)
+				if diag == "" {
+					return ""
+				}
+				return "[LSP Diagnostics]\n" + diag
+			})
+		}
 		thinkingLevel := llm.ThinkingLevel(strings.TrimSpace(os.Getenv("LOKI_THINKING_LEVEL")))
 		if rawTL, ok := sess.GetMetadata("thinking_level"); ok {
 			if tl, ok := rawTL.(string); ok && tl != "" {

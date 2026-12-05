@@ -541,10 +541,10 @@ The roadmap is strictly guided by the architectural invariants defined in `docs/
 
 #### Milestone 8.1: Shared Daemon-Managed LSP Client Engine (`internal/lsp`)
 
-- [ ] Implement centralized LSP Manager in `agentd` (mirroring `internal/mcp`'s shared single-instance lifecycle):
+- [x] Implement centralized LSP Manager in `agentd` (mirroring `internal/mcp`'s shared single-instance lifecycle):
   - Auto-discover or load explicit definitions (`~/.config/loki/lsp.json`) for major servers: `gopls`, `typescript-language-server`, `pyright`/`basedpyright`, `rust-analyzer`, `clangd`, `lua-language-server`, `jdtls`.
   - **Resource-Budget Guardrail (Lazy Start & Idle Eviction):** LSP servers ONLY spawn when an active session touches a matching workspace language, share one instance per `(language, workspace_root)` across all clients, and automatically terminate after configurable inactivity (e.g., 15 minutes) so daemon idle memory budget stays intact.
-- [ ] Expose semantic tools & post-edit feedback loop:
+- [x] Expose semantic tools & post-edit feedback loop:
   - `LspTool` supporting `goToDefinition`, `findReferences`, `hover`, `documentSymbol`, `workspaceSymbol`, `goToImplementation`, `incomingCalls`, and `outgoingCalls`.
   - **Automatic Post-Edit Diagnostics:** After `EditTool`, `WriteTool`, or `PatchTool` modifies a file, query `textDocument/publishDiagnostics` / pull diagnostics (bounded wait, e.g. 1.5s) and append newly introduced compiler/type errors directly into the tool result so the agent self-heals immediately.
 

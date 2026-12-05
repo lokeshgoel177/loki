@@ -20,10 +20,16 @@ type Tool interface {
 	Execute(ctx context.Context, input json.RawMessage) (string, error)
 }
 
+// PostWriteHook runs synchronously after a mutating file tool (edit_file, write_file, multi_edit)
+// succeeds and returns optional formatted feedback (e.g. formatter status or LSP diagnostics).
+type PostWriteHook func(ctx context.Context, filePath string) string
+
 // Registry stores registered tools and implements agent.ToolExecutor.
 type Registry struct {
-	mu    sync.RWMutex
-	tools map[string]Tool
+	mu             sync.RWMutex
+	workDir        string
+	tools          map[string]Tool
+	postWriteHooks []PostWriteHook
 }
 
 // NewRegistry creates an empty tool registry.
@@ -36,7 +42,10 @@ func NewRegistry() *Registry {
 // NewDefaultRegistry creates a Registry pre-populated with all built-in tools
 // rooted at workDir.
 func NewDefaultRegistry(workDir string) *Registry {
-	r := NewRegistry()
+	r := &Registry{
+		workDir: workDir,
+		tools:   make(map[string]Tool),
+	}
 	r.Register(NewReadTool(workDir))
 	r.Register(NewGlobTool(workDir))
 	r.Register(NewGrepTool(workDir))
@@ -52,6 +61,16 @@ func (r *Registry) Register(t Tool) {
 	r.mu.Lock()
 	defer r.mu.Unlock()
 	r.tools[t.Name()] = t
+}
+
+// AddPostWriteHook registers a callback invoked after successful file mutations.
+func (r *Registry) AddPostWriteHook(fn PostWriteHook) {
+	if fn == nil {
+		return
+	}
+	r.mu.Lock()
+	defer r.mu.Unlock()
+	r.postWriteHooks = append(r.postWriteHooks, fn)
 }
 
 // Definitions returns sorted agent.ToolDefinition schemas for all registered tools.
@@ -89,6 +108,8 @@ func (r *Registry) IsSafe(toolName string) bool {
 func (r *Registry) Execute(ctx context.Context, call agent.ToolUseCall) agent.ToolResult {
 	r.mu.RLock()
 	t, ok := r.tools[call.Name]
+	hooks := append([]PostWriteHook(nil), r.postWriteHooks...)
+	workDir := r.workDir
 	r.mu.RUnlock()
 
 	if !ok {
@@ -105,6 +126,29 @@ func (r *Registry) Execute(ctx context.Context, call agent.ToolUseCall) agent.To
 			ToolUseID: call.ID,
 			Content:   err.Error(),
 			IsError:   true,
+		}
+	}
+
+	if len(hooks) > 0 && (call.Name == "edit_file" || call.Name == "write_file" || call.Name == "multi_edit") {
+		var target struct {
+			Path  string   `json:"path"`
+			Paths []string `json:"paths"`
+		}
+		if json.Unmarshal(call.InputJSON, &target) == nil {
+			var paths []string
+			if target.Path != "" {
+				paths = append(paths, resolvePath(workDir, target.Path))
+			}
+			for _, p := range target.Paths {
+				paths = append(paths, resolvePath(workDir, p))
+			}
+			for _, p := range paths {
+				for _, hook := range hooks {
+					if msg := hook(ctx, p); msg != "" {
+						out += "\n" + msg
+					}
+				}
+			}
 		}
 	}
 
