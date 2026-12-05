@@ -273,12 +273,12 @@ The roadmap is strictly guided by the architectural invariants defined in `docs/
 
 #### Milestone 2.4: Tool Danger Classification & Permission Handshake
 
-- [ ] Implement danger classification engine (`internal/permission`):
+- [x] Implement danger classification engine (`internal/permission`):
   - Safe (read-only): `ReadTool`, `GlobTool`, `GrepTool`, `ListTool` -> auto-approved.
   - Workspace-modify: `EditTool`, `WriteTool` -> diff preview generated -> prompt client.
   - Shell execution: `BashTool` categorized via command heuristics (e.g. `go test`, `npm test` auto-approved; `rm`, `git reset`, `npm publish` require prompt).
   - Policy modes: `strict` (always prompt), `workspace` (auto-allow safe commands in project), `trusted` (auto-allow all).
-- [ ] Interactive Permission Handshake Protocol:
+- [x] Interactive Permission Handshake Protocol:
   - Daemon transitions session to `AwaitingPermission` and emits `permission.requested` event with command and justification.
   - Attached clients render interactive approval prompt (`[Allow once] [Allow for session] [Deny]`).
   - Client sends `permission.resolved` event back.
