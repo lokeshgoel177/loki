@@ -526,10 +526,10 @@ The roadmap is strictly guided by the architectural invariants defined in `docs/
 
 #### Milestone 7.3: Mid-Run Steering & Follow-Up Message Queues
 
-- [ ] Extend `agentd` session input pipeline (`internal/session`, `internal/agent`):
+- [x] Extend `agentd` session input pipeline (`internal/session`, `internal/agent`):
   - **Steering Queue (`mode: "steer"`):** Sent via `Enter` while the agent is executing tools or streaming. Delivered at the next tool boundary: after the currently executing tool finishes, remaining queued `tool_use` calls in that assistant turn are marked skipped (`"Interrupted by user steering"`) and the steering message enters context immediately so the model course-corrects without losing session state.
   - **Follow-Up Queue (`mode: "follow_up"`):** Sent via `Alt+Enter`. Held in FIFO order until the current run naturally completes (`end_turn`), then automatically dispatched as the next turn.
-- [ ] Client UX & Queue Control:
+- [x] Client UX & Queue Control:
   - Visual queue badge in TUI, VS Code, and Web showing pending steered vs. queued follow-up prompts.
   - `Alt+Up` / `/queue pop` restores queued messages back into the input box for editing; config flag `queue_delivery` (`one-at-a-time` vs `all`).
 

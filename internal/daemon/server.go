@@ -451,6 +451,7 @@ func (s *Server) dispatchEnvelope(fc *protocol.FramedConn, env *protocol.Message
 		var params struct {
 			SessionID string `json:"session_id"`
 			Prompt    string `json:"prompt"`
+			Mode      string `json:"mode"` // "", "steer", "follow_up"
 		}
 		if err := json.Unmarshal(env.Params, &params); err != nil || params.SessionID == "" {
 			return writeErr(protocol.ErrCodeInvalidParams, "session_id and prompt are required")
@@ -459,10 +460,32 @@ func (s *Server) dispatchEnvelope(fc *protocol.FramedConn, env *protocol.Message
 		if !ok {
 			return writeErr(protocol.ErrCodeInvalidParams, "session not found")
 		}
+		if sess.IsBusy() {
+			if params.Mode == "follow_up" {
+				sess.EnqueueFollowUp(params.Prompt)
+				return writeResult(map[string]string{"status": "queued_follow_up"})
+			}
+			sess.EnqueueSteer(params.Prompt)
+			return writeResult(map[string]string{"status": "queued_steer"})
+		}
 		if s.promptHandler != nil {
 			s.promptHandler(sess, params.Prompt)
 		}
 		return writeResult(map[string]string{"status": "accepted"})
+
+	case "session.queue_pop":
+		var params struct {
+			SessionID string `json:"session_id"`
+		}
+		if err := json.Unmarshal(env.Params, &params); err != nil || params.SessionID == "" {
+			return writeErr(protocol.ErrCodeInvalidParams, "session_id is required")
+		}
+		sess, ok := s.sessions.Get(params.SessionID)
+		if !ok {
+			return writeErr(protocol.ErrCodeInvalidParams, "session not found")
+		}
+		text, found := sess.PopQueued()
+		return writeResult(map[string]any{"found": found, "prompt": text})
 
 	case "session.cancel":
 		var params struct {

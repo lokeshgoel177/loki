@@ -134,6 +134,31 @@ func TestSessionManager(t *testing.T) {
 	}
 }
 
+func TestSession_SteerAndFollowUpQueues(t *testing.T) {
+	sess := NewSession("/repo", "main", nil)
+	sess.EnqueueSteer("stop and fix tests")
+	sess.EnqueueFollowUp("then summarize")
+	sess.EnqueueFollowUp("finally push")
+
+	sc, fc := sess.QueueCounts()
+	if sc != 1 || fc != 2 {
+		t.Fatalf("counts = (%d,%d), want (1,2)", sc, fc)
+	}
+
+	popped, ok := sess.PopQueued()
+	if !ok || popped != "finally push" {
+		t.Fatalf("PopQueued = %q ok=%v", popped, ok)
+	}
+	f1, ok := sess.DequeueFollowUp()
+	if !ok || f1 != "then summarize" {
+		t.Fatalf("DequeueFollowUp = %q ok=%v", f1, ok)
+	}
+	steered := sess.DrainSteer()
+	if len(steered) != 1 || steered[0] != "stop and fix tests" {
+		t.Fatalf("DrainSteer = %v", steered)
+	}
+}
+
 func TestSessionStateEvents(t *testing.T) {
 	broker := events.NewEventBroker()
 

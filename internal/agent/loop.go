@@ -3,7 +3,7 @@ package agent
 import (
 	"context"
 	"fmt"
-	"sync"
+	"strings"
 
 	"github.com/lokeshgoel177/loki/internal/events"
 	"github.com/lokeshgoel177/loki/internal/media"
@@ -132,6 +132,15 @@ func (e *Engine) RunTurn(ctx context.Context, sess *session.Session, history []C
 
 		// Check stopping conditions
 		if stopReason == "end_turn" || len(toolCalls) == 0 {
+			// If user injected a steering message while the assistant was responding, immediately continue.
+			if steered := sess.DrainSteer(); len(steered) > 0 {
+				combined := strings.Join(steered, "\n")
+				history = append(history, ChatMessage{
+					Role:    RoleUser,
+					Content: []ContentBlock{{Type: BlockTypeText, Text: combined}},
+				})
+				continue
+			}
 			if e.broker != nil {
 				topic := fmt.Sprintf("session.%s.message.completed", sess.ID)
 				_, _ = e.broker.Publish(topic, sess.ID, map[string]any{
@@ -142,12 +151,12 @@ func (e *Engine) RunTurn(ctx context.Context, sess *session.Session, history []C
 			break
 		}
 
-		// 3. Execute tools (Act & Observe)
+		// 3. Execute tools (Act & Observe) with mid-run steering checkpointing
 		if err := sess.Transition(session.StateExecuting); err != nil {
 			return history, err
 		}
 
-		toolResults := e.executeToolCalls(ctx, sess.ID, toolCalls)
+		toolResults := e.executeToolCallsWithSteer(ctx, sess, toolCalls)
 
 		if err := sess.Transition(session.StateRunning); err != nil {
 			return history, err
@@ -163,6 +172,12 @@ func (e *Engine) RunTurn(ctx context.Context, sess *session.Session, history []C
 				IsError:   res.IsError,
 			})
 		}
+		if steered := sess.DrainSteer(); len(steered) > 0 {
+			resultBlocks = append(resultBlocks, ContentBlock{
+				Type: BlockTypeText,
+				Text: "[User Steering]: " + strings.Join(steered, "\n"),
+			})
+		}
 
 		history = append(history, ChatMessage{
 			Role:    RoleUser,
@@ -173,41 +188,47 @@ func (e *Engine) RunTurn(ctx context.Context, sess *session.Session, history []C
 	return history, nil
 }
 
-// executeToolCalls runs independent tool calls concurrently and emits lifecycle events.
-func (e *Engine) executeToolCalls(ctx context.Context, sessionID string, calls []ToolUseCall) []ToolResult {
+// executeToolCallsWithSteer runs tools sequentially so that mid-run steering messages
+// skip any unstarted remaining tools cleanly after the active tool completes.
+func (e *Engine) executeToolCallsWithSteer(ctx context.Context, sess *session.Session, calls []ToolUseCall) []ToolResult {
 	results := make([]ToolResult, len(calls))
-	var wg sync.WaitGroup
-
-	for i, call := range calls {
-		wg.Add(1)
-		go func(idx int, c ToolUseCall) {
-			defer wg.Done()
-
-			if e.broker != nil {
-				startTopic := fmt.Sprintf("session.%s.tool.started", sessionID)
-				_, _ = e.broker.Publish(startTopic, sessionID, map[string]any{
-					"session_id": sessionID,
-					"tool_id":    c.ID,
-					"tool_name":  c.Name,
-				})
-			}
-
-			// Execute tool via executor
-			res := e.executor.Execute(ctx, c)
-			results[idx] = res
-
-			if e.broker != nil {
-				completeTopic := fmt.Sprintf("session.%s.tool.completed", sessionID)
-				_, _ = e.broker.Publish(completeTopic, sessionID, map[string]any{
-					"session_id": sessionID,
-					"tool_id":    c.ID,
-					"tool_name":  c.Name,
-					"is_error":   res.IsError,
-				})
-			}
-		}(i, call)
+	sessionID := ""
+	if sess != nil {
+		sessionID = sess.ID
 	}
 
-	wg.Wait()
+	for idx, c := range calls {
+		if idx > 0 && sess != nil && sess.HasSteer() {
+			results[idx] = ToolResult{
+				ToolUseID: c.ID,
+				Content:   "Skipped due to user steering.",
+				IsError:   true,
+			}
+			continue
+		}
+
+		if e.broker != nil {
+			startTopic := fmt.Sprintf("session.%s.tool.started", sessionID)
+			_, _ = e.broker.Publish(startTopic, sessionID, map[string]any{
+				"session_id": sessionID,
+				"tool_id":    c.ID,
+				"tool_name":  c.Name,
+			})
+		}
+
+		res := e.executor.Execute(ctx, c)
+		results[idx] = res
+
+		if e.broker != nil {
+			completeTopic := fmt.Sprintf("session.%s.tool.completed", sessionID)
+			_, _ = e.broker.Publish(completeTopic, sessionID, map[string]any{
+				"session_id": sessionID,
+				"tool_id":    c.ID,
+				"tool_name":  c.Name,
+				"is_error":   res.IsError,
+			})
+		}
+	}
+
 	return results
 }

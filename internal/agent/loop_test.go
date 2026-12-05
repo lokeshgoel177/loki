@@ -214,3 +214,64 @@ func (e *erroringExecutor) Execute(ctx context.Context, call ToolUseCall) ToolRe
 func (e *erroringExecutor) IsSafe(toolName string) bool {
 	return true
 }
+
+type steerMultiToolLLM struct {
+	mu   sync.Mutex
+	turn int
+}
+
+func (s *steerMultiToolLLM) StreamChat(ctx context.Context, messages []ChatMessage, tools []ToolDefinition) (<-chan StreamChunk, error) {
+	ch := make(chan StreamChunk, 10)
+	s.mu.Lock()
+	s.turn++
+	turn := s.turn
+	s.mu.Unlock()
+	go func() {
+		defer close(ch)
+		if turn == 1 {
+			ch <- StreamChunk{ToolCall: &ToolUseCall{ID: "t1", Name: "first"}, StopReason: "tool_use"}
+			ch <- StreamChunk{ToolCall: &ToolUseCall{ID: "t2", Name: "second"}, StopReason: "tool_use"}
+		} else {
+			ch <- StreamChunk{DeltaText: "Redirected by steer.", StopReason: "end_turn"}
+		}
+	}()
+	return ch, nil
+}
+
+type steeringExecutor struct {
+	sess     *session.Session
+	executed []string
+}
+
+func (e *steeringExecutor) Execute(ctx context.Context, call ToolUseCall) ToolResult {
+	e.executed = append(e.executed, call.ID)
+	if call.ID == "t1" {
+		// Inject mid-turn user steering while first tool executes.
+		e.sess.EnqueueSteer("abort remaining tools and switch approach")
+	}
+	return ToolResult{ToolUseID: call.ID, Content: "ok"}
+}
+
+func (e *steeringExecutor) IsSafe(string) bool { return true }
+
+func TestEngine_SteerInterruptsRemainingTools(t *testing.T) {
+	broker := events.NewEventBroker()
+	sess := session.NewSession("/workspace", "master", broker)
+	exec := &steeringExecutor{sess: sess}
+	eng := NewEngine(&steerMultiToolLLM{}, exec, broker, nil)
+
+	hist, err := eng.RunTurn(context.Background(), sess, nil, "run two tools")
+	if err != nil {
+		t.Fatalf("RunTurn failed: %v", err)
+	}
+	if len(exec.executed) != 1 || exec.executed[0] != "t1" {
+		t.Fatalf("expected only t1 executed, got %v", exec.executed)
+	}
+	// Verify tool_result turn preserved atomic pairs for t1 AND skipped t2 + steering text.
+	if len(hist) < 4 || len(hist[2].Content) != 3 {
+		t.Fatalf("unexpected history layout: %+v", hist)
+	}
+	if !hist[2].Content[1].IsError || hist[2].Content[1].ToolUseID != "t2" {
+		t.Fatalf("expected skipped error result for t2, got %+v", hist[2].Content[1])
+	}
+}

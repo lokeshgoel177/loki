@@ -451,6 +451,28 @@ func (s *Server) runSessionPrompt(sess *session.Session, prompt string) {
 		}
 		slog.Info("session prompt finished", "session_id", sess.ID)
 
+		// Drain any queued follow-up prompts sequentially before marking session finished.
+		for {
+			nextPrompt, ok := sess.DequeueFollowUp()
+			if !ok {
+				break
+			}
+			_, _ = s.broker.Publish(fmt.Sprintf("session.%s.queue.delivered", sess.ID), sess.ID, map[string]any{
+				"session_id": sess.ID,
+				"mode":       "follow_up",
+				"prompt":     nextPrompt,
+			})
+			updated, runErr = eng.RunTurn(sess.Context(), sess, updated, nextPrompt)
+			if runErr != nil {
+				slog.Error("follow-up prompt failed", "session_id", sess.ID, "error", runErr)
+				_, _ = s.broker.Publish(fmt.Sprintf("session.%s.session.failed", sess.ID), sess.ID, map[string]any{
+					"session_id": sess.ID,
+					"error":      runErr.Error(),
+				})
+				return
+			}
+		}
+
 		rawHist := make([]any, len(updated))
 		for i, m := range updated {
 			rawHist[i] = m

@@ -195,11 +195,33 @@ func (c *Client) ResumeSession(ctx context.Context, sessionID string) error {
 
 // SendPrompt dispatches a user prompt to the target session.
 func (c *Client) SendPrompt(ctx context.Context, sessionID, prompt string) error {
+	return c.SendPromptWithMode(ctx, sessionID, prompt, "")
+}
+
+// SendPromptWithMode dispatches a prompt with an explicit queue mode ("", "steer", "follow_up").
+func (c *Client) SendPromptWithMode(ctx context.Context, sessionID, prompt, mode string) error {
 	_, err := c.Call(ctx, "session.prompt", map[string]string{
 		"session_id": sessionID,
 		"prompt":     prompt,
+		"mode":       mode,
 	})
 	return err
+}
+
+// PopQueue removes and returns the last pending queued message for editing.
+func (c *Client) PopQueue(ctx context.Context, sessionID string) (string, bool, error) {
+	res, err := c.Call(ctx, "session.queue_pop", map[string]string{"session_id": sessionID})
+	if err != nil {
+		return "", false, err
+	}
+	var out struct {
+		Found  bool   `json:"found"`
+		Prompt string `json:"prompt"`
+	}
+	if err := json.Unmarshal(res, &out); err != nil {
+		return "", false, err
+	}
+	return out.Prompt, out.Found, nil
 }
 
 // CancelSession sends a cancellation signal for the given session without

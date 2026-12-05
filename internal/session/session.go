@@ -34,14 +34,16 @@ type Session struct {
 	UpdatedAt  time.Time      `json:"updated_at"`
 	Metadata   map[string]any `json:"metadata"`
 
-	mu         sync.RWMutex
-	ctx        context.Context
-	cancel     context.CancelFunc
-	broker     *events.EventBroker
-	inbox      chan *protocol.MessageEnvelope
-	lastActive time.Time
-	history    []any
-	evicted    bool
+	mu            sync.RWMutex
+	ctx           context.Context
+	cancel        context.CancelFunc
+	broker        *events.EventBroker
+	inbox         chan *protocol.MessageEnvelope
+	lastActive    time.Time
+	history       []any
+	evicted       bool
+	steerQueue    []string
+	followUpQueue []string
 }
 
 // newUUID generates a standard RFC 4122 v4 UUID without external dependencies.
@@ -228,4 +230,104 @@ func (s *Session) GetMetadata(key string) (any, bool) {
 	}
 	v, ok := s.Metadata[key]
 	return v, ok
+}
+
+// IsBusy reports whether the session is currently executing an active turn.
+func (s *Session) IsBusy() bool {
+	s.mu.RLock()
+	defer s.mu.RUnlock()
+	return s.State == StateRunning || s.State == StateExecuting || s.State == StateAwaitingPermission
+}
+
+// EnqueueSteer queues a mid-run steering message that interrupts remaining tools after the active one.
+func (s *Session) EnqueueSteer(prompt string) {
+	s.mu.Lock()
+	s.steerQueue = append(s.steerQueue, prompt)
+	s.lastActive = time.Now().UTC()
+	s.mu.Unlock()
+	s.publishQueueEvent()
+}
+
+// HasSteer reports whether one or more steering messages are pending.
+func (s *Session) HasSteer() bool {
+	s.mu.RLock()
+	defer s.mu.RUnlock()
+	return len(s.steerQueue) > 0
+}
+
+// DrainSteer dequeues all pending steering messages cleanly.
+func (s *Session) DrainSteer() []string {
+	s.mu.Lock()
+	if len(s.steerQueue) == 0 {
+		s.mu.Unlock()
+		return nil
+	}
+	out := s.steerQueue
+	s.steerQueue = nil
+	s.mu.Unlock()
+	s.publishQueueEvent()
+	return out
+}
+
+// EnqueueFollowUp appends a prompt to run automatically after the current turn settles.
+func (s *Session) EnqueueFollowUp(prompt string) {
+	s.mu.Lock()
+	s.followUpQueue = append(s.followUpQueue, prompt)
+	s.lastActive = time.Now().UTC()
+	s.mu.Unlock()
+	s.publishQueueEvent()
+}
+
+// DequeueFollowUp pops the oldest follow-up prompt (FIFO) for execution.
+func (s *Session) DequeueFollowUp() (string, bool) {
+	s.mu.Lock()
+	if len(s.followUpQueue) == 0 {
+		s.mu.Unlock()
+		return "", false
+	}
+	first := s.followUpQueue[0]
+	s.followUpQueue = s.followUpQueue[1:]
+	s.mu.Unlock()
+	s.publishQueueEvent()
+	return first, true
+}
+
+// PopQueued restores the most recently queued message (preferring follow-up, then steer) for editing.
+func (s *Session) PopQueued() (string, bool) {
+	s.mu.Lock()
+	if n := len(s.followUpQueue); n > 0 {
+		last := s.followUpQueue[n-1]
+		s.followUpQueue = s.followUpQueue[:n-1]
+		s.mu.Unlock()
+		s.publishQueueEvent()
+		return last, true
+	}
+	if n := len(s.steerQueue); n > 0 {
+		last := s.steerQueue[n-1]
+		s.steerQueue = s.steerQueue[:n-1]
+		s.mu.Unlock()
+		s.publishQueueEvent()
+		return last, true
+	}
+	s.mu.Unlock()
+	return "", false
+}
+
+// QueueCounts returns pending (steerCount, followUpCount).
+func (s *Session) QueueCounts() (int, int) {
+	s.mu.RLock()
+	defer s.mu.RUnlock()
+	return len(s.steerQueue), len(s.followUpQueue)
+}
+
+func (s *Session) publishQueueEvent() {
+	if s.broker == nil {
+		return
+	}
+	sc, fc := s.QueueCounts()
+	_, _ = s.broker.Publish(fmt.Sprintf("session.%s.queue.updated", s.ID), s.ID, map[string]any{
+		"session_id":      s.ID,
+		"steer_count":     sc,
+		"follow_up_count": fc,
+	})
 }

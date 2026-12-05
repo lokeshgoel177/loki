@@ -59,6 +59,9 @@ type Model struct {
 	thinkingLevel string
 	totalTokens   int
 	totalCostUSD  float64
+	isBusy        bool
+	steerCount    int
+	followUpCount int
 
 	width  int
 	height int
@@ -165,7 +168,25 @@ func (m Model) Update(msg tea.Msg) (tea.Model, tea.Cmd) {
 				m.resolvePerm("allow_session")
 			case "3", "esc":
 				m.resolvePerm("deny")
-			case "enter":
+			case "alt+up":
+			if m.client != nil && m.sessionID != "" {
+				if popped, ok, err := m.client.PopQueue(context.Background(), m.sessionID); err == nil && ok {
+					m.input.SetValue(popped)
+					m.AppendChatLine("[system] popped queued message into editor")
+				}
+			}
+			return m, nil
+		case "alt+enter":
+			val := strings.TrimSpace(m.input.Value())
+			m.input.SetValue("")
+			if val != "" {
+				m.AppendChatLine("You (queued follow-up): " + val)
+				if m.client != nil && m.sessionID != "" {
+					_ = m.client.SendPromptWithMode(context.Background(), m.sessionID, val, "follow_up")
+				}
+			}
+			return m, nil
+		case "enter":
 				decisions := []string{"allow_once", "allow_session", "deny"}
 				m.resolvePerm(decisions[m.permPrompt.Selected])
 			}
@@ -185,7 +206,25 @@ func (m Model) Update(msg tea.Msg) (tea.Model, tea.Cmd) {
 				if m.paletteIdx < len(m.paletteItems)-1 {
 					m.paletteIdx++
 				}
-			case "enter":
+			case "alt+up":
+			if m.client != nil && m.sessionID != "" {
+				if popped, ok, err := m.client.PopQueue(context.Background(), m.sessionID); err == nil && ok {
+					m.input.SetValue(popped)
+					m.AppendChatLine("[system] popped queued message into editor")
+				}
+			}
+			return m, nil
+		case "alt+enter":
+			val := strings.TrimSpace(m.input.Value())
+			m.input.SetValue("")
+			if val != "" {
+				m.AppendChatLine("You (queued follow-up): " + val)
+				if m.client != nil && m.sessionID != "" {
+					_ = m.client.SendPromptWithMode(context.Background(), m.sessionID, val, "follow_up")
+				}
+			}
+			return m, nil
+		case "enter":
 				m.executePaletteItem(m.paletteItems[m.paletteIdx])
 				m.showPalette = false
 			}
@@ -205,7 +244,25 @@ func (m Model) Update(msg tea.Msg) (tea.Model, tea.Cmd) {
 				if m.treeIdx < len(m.treeNodes)-1 {
 					m.treeIdx++
 				}
-			case "enter":
+			case "alt+up":
+			if m.client != nil && m.sessionID != "" {
+				if popped, ok, err := m.client.PopQueue(context.Background(), m.sessionID); err == nil && ok {
+					m.input.SetValue(popped)
+					m.AppendChatLine("[system] popped queued message into editor")
+				}
+			}
+			return m, nil
+		case "alt+enter":
+			val := strings.TrimSpace(m.input.Value())
+			m.input.SetValue("")
+			if val != "" {
+				m.AppendChatLine("You (queued follow-up): " + val)
+				if m.client != nil && m.sessionID != "" {
+					_ = m.client.SendPromptWithMode(context.Background(), m.sessionID, val, "follow_up")
+				}
+			}
+			return m, nil
+		case "enter":
 				if m.treeIdx >= 0 && m.treeIdx < len(m.treeNodes) && m.client != nil {
 					node := m.treeNodes[m.treeIdx]
 					_ = m.client.SwitchBranch(context.Background(), m.sessionID, node.ID, "")
@@ -287,6 +344,24 @@ func (m Model) Update(msg tea.Msg) (tea.Model, tea.Cmd) {
 				cmds = append(cmds, cmd)
 			}
 			return m, tea.Batch(cmds...)
+		case "alt+up":
+			if m.client != nil && m.sessionID != "" {
+				if popped, ok, err := m.client.PopQueue(context.Background(), m.sessionID); err == nil && ok {
+					m.input.SetValue(popped)
+					m.AppendChatLine("[system] popped queued message into editor")
+				}
+			}
+			return m, nil
+		case "alt+enter":
+			val := strings.TrimSpace(m.input.Value())
+			m.input.SetValue("")
+			if val != "" {
+				m.AppendChatLine("You (queued follow-up): " + val)
+				if m.client != nil && m.sessionID != "" {
+					_ = m.client.SendPromptWithMode(context.Background(), m.sessionID, val, "follow_up")
+				}
+			}
+			return m, nil
 		case "enter":
 			val := strings.TrimSpace(m.input.Value())
 			m.input.SetValue("")
@@ -344,9 +419,15 @@ func (m Model) Update(msg tea.Msg) (tea.Model, tea.Cmd) {
 				return m, nil
 			}
 			if val != "" {
+				wasBusy := m.isBusy
+				m.isBusy = true
 				m.AppendChatLine("You: " + val)
 				if m.client != nil && m.sessionID != "" {
-					_ = m.client.SendPrompt(context.Background(), m.sessionID, val)
+					mode := ""
+					if wasBusy {
+						mode = "steer"
+					}
+					_ = m.client.SendPromptWithMode(context.Background(), m.sessionID, val, mode)
 				}
 			}
 			return m, nil
@@ -467,10 +548,17 @@ func (m *Model) handleDaemonEvent(env *protocol.MessageEnvelope) {
 		name, _ := payload["tool"].(string)
 		errMsg, _ := payload["error"].(string)
 		m.AppendToolLine(fmt.Sprintf("[error] %s: %s", name, errMsg))
+	case "queue.updated":
+		sc, _ := payload["steer_count"].(float64)
+		fc, _ := payload["follow_up_count"].(float64)
+		m.steerCount = int(sc)
+		m.followUpCount = int(fc)
 	case "session.failed":
+		m.isBusy = false
 		errMsg, _ := payload["error"].(string)
 		m.AppendChatLine("[error] " + errMsg)
 	case "session.finished":
+		m.isBusy = false
 		m.AppendChatLine("")
 	case "permission.requested":
 		reqID, _ := payload["request_id"].(string)
@@ -572,8 +660,8 @@ func (m Model) View() string {
 		split = lipgloss.JoinVertical(lipgloss.Left, split, modalStyle.Render(strings.Join(rows, "\n")))
 	}
 
-	status := statusBarStyle.Render(fmt.Sprintf(" session=%s | model=%s | think=%s | tok=%d | $%.4f | scroll=%.0f%% ",
-		m.sessionID, m.modelName, m.thinkingLevel, m.totalTokens, m.totalCostUSD, m.chatVP.ScrollPercent()*100))
+	status := statusBarStyle.Render(fmt.Sprintf(" session=%s | model=%s | think=%s | tok=%d | $%.4f | q=%d/%d | scroll=%.0f%% ",
+		m.sessionID, m.modelName, m.thinkingLevel, m.totalTokens, m.totalCostUSD, m.steerCount, m.followUpCount, m.chatVP.ScrollPercent()*100))
 
 	return lipgloss.JoinVertical(lipgloss.Left, split, m.input.View(), status)
 }
