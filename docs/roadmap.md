@@ -350,7 +350,7 @@ The roadmap is strictly guided by the architectural invariants defined in `docs/
 
 #### Milestone 4.2: Advanced Multi-Turn Context Optimization
 
-- [ ] Sliding-window summarization refinements:
+- [x] Sliding-window summarization refinements:
   - Subagent context isolation: Subagents run in private, lightweight context windows; only their final artifacts/summaries are merged into the parent session.
   - Pruning redundant tool invocation traces from older conversation turns while keeping error and resolution checkpoints.
 
