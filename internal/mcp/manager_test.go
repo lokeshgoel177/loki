@@ -5,6 +5,8 @@ import (
 	"context"
 	"encoding/json"
 	"fmt"
+	"net/http"
+	"net/http/httptest"
 	"os"
 	"path/filepath"
 	"testing"
@@ -137,5 +139,50 @@ func TestManager_LoadDiscoveryCallAndRestart(t *testing.T) {
 	})
 	if res.IsError || res.Content != "echo:after_restart" {
 		t.Fatalf("expected working tool after restart, got %+v", res)
+	}
+}
+
+func TestManager_StreamableHTTPTransportAndBearerSession(t *testing.T) {
+	srv := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
+		if r.Header.Get("Authorization") != "Bearer mcp-secret" {
+			t.Errorf("missing bearer auth header: %q", r.Header.Get("Authorization"))
+		}
+		var req rpcRequest
+		if err := json.NewDecoder(r.Body).Decode(&req); err != nil {
+			http.Error(w, err.Error(), 400)
+			return
+		}
+		switch req.Method {
+		case "initialize":
+			w.Header().Set("Mcp-Session-Id", "mcp-sess-42")
+			_ = json.NewEncoder(w).Encode(map[string]any{"jsonrpc": "2.0", "id": req.ID, "result": map[string]any{}})
+		case "tools/list":
+			if r.Header.Get("Mcp-Session-Id") != "mcp-sess-42" {
+				t.Errorf("expected Mcp-Session-Id header, got %q", r.Header.Get("Mcp-Session-Id"))
+			}
+			_ = json.NewEncoder(w).Encode(map[string]any{
+				"jsonrpc": "2.0",
+				"id":      req.ID,
+				"result": map[string]any{
+					"tools": []map[string]any{{"name": "ping", "description": "ping tool"}},
+				},
+			})
+		}
+	}))
+	defer srv.Close()
+
+	reg := tools.NewRegistry()
+	mgr := NewManager(20 * time.Millisecond)
+	defer mgr.Close()
+
+	if err := mgr.StartServer("remote", ServerConfig{
+		Transport:   "http",
+		URL:         srv.URL,
+		BearerToken: "mcp-secret",
+	}, reg); err != nil {
+		t.Fatalf("StartServer http: %v", err)
+	}
+	if len(reg.Definitions()) != 1 || reg.Definitions()[0].Name != "mcp_remote_ping" {
+		t.Fatalf("unexpected tools registered: %+v", reg.Definitions())
 	}
 }

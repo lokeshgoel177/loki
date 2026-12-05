@@ -550,15 +550,15 @@ The roadmap is strictly guided by the architectural invariants defined in `docs/
 
 #### Milestone 8.2: Expanded Tool Catalog, Auto-Formatters & Streamable MCP
 
-- [ ] Implement additional stateless built-in tools (`internal/tools`):
+- [x] Implement additional stateless built-in tools (`internal/tools`):
   - `WebFetchTool`: Transient HTTP fetch + HTML-to-Markdown/text readability extraction routed through the 500-line / 40KB Ingestion Truncation Gate.
   - `WebSearchTool`: Pluggable search adapter (Tavily, Exa, Brave, DuckDuckGo, or custom MCP/HTTP endpoint).
   - `MultiEditTool` / `PatchTool`: Atomic multi-hunk or multi-file exact-replacement transaction (all-or-nothing rollback on validation failure).
   - `TodoWriteTool` / `TodoReadTool`: Structured session task list persisted in SQLite and synced via `session.todos_updated` events to TUI/VS Code/Web panels.
   - `QuestionTool`: Structured single-select / multi-select clarification prompt emitted to attached clients (matching OpenCode's `question` tool & Antigravity's structured UX).
-- [ ] Post-edit auto-formatter pipeline (`internal/tools/formatter.go`):
+- [x] Post-edit auto-formatter pipeline (`internal/tools/formatter.go`):
   - Configurable map of file globs -> transient formatter commands (`*.go -> gofmt`, `*.ts,*.tsx -> prettier / biome`, `*.py -> ruff format`, `*.rs -> rustfmt`), executed via spawn-and-die `os/exec` immediately after approved writes.
-- [ ] Complete MCP parity (`internal/mcp`):
+- [x] Complete MCP parity (`internal/mcp`):
   - Add **Streamable HTTP (`http`)** transport alongside `stdio` and legacy `sse`, plus OAuth 2.1 dynamic client auth & bearer headers for remote MCP servers.
   - Add CLI management (`loki mcp add`, `loki mcp list`, `loki mcp auth`, `loki mcp remove`) and per-agent MCP tool filtering.
 

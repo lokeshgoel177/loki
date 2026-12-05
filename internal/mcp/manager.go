@@ -94,8 +94,8 @@ func (m *Manager) connectAndDiscover(srv *managedServer, registry *tools.Registr
 	switch strings.ToLower(srv.cfg.Transport) {
 	case "", "stdio":
 		tr, err = NewStdioTransport(m.ctx, srv.cfg)
-	case "sse":
-		tr, err = NewSSETransport(srv.cfg.URL)
+	case "sse", "http", "streamable_http":
+		tr, err = NewHTTPTransport(srv.cfg)
 	default:
 		return fmt.Errorf("mcp: unsupported transport %q for server %q", srv.cfg.Transport, srv.name)
 	}

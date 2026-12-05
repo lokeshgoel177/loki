@@ -17,6 +17,7 @@ import (
 	"github.com/lokeshgoel177/loki/internal/client"
 	"github.com/lokeshgoel177/loki/internal/config"
 	"github.com/lokeshgoel177/loki/internal/llm"
+	"github.com/lokeshgoel177/loki/internal/mcp"
 	"github.com/lokeshgoel177/loki/internal/service"
 	"github.com/lokeshgoel177/loki/internal/tui"
 )
@@ -42,6 +43,10 @@ func main() {
 	}
 	if len(args) > 0 && args[0] == "models" {
 		handleModelsCLI(*configPath, args[1:])
+		return
+	}
+	if len(args) > 0 && args[0] == "mcp" {
+		handleMCPCLI(*configPath, args[1:])
 		return
 	}
 
@@ -478,5 +483,59 @@ func handleModelsCLI(configPath string, args []string) {
 		fmt.Printf("%s/%s\tctx=%d\tout=%d\tvision=%v\tthinking=%v\tcost=$%.2f/$%.2f\n",
 			m.Provider, m.ID, m.ContextWindow, m.MaxOutputTokens,
 			m.SupportsVision, m.SupportsThinking, m.InputCostPerMTok, m.OutputCostPerMTok)
+	}
+}
+
+func handleMCPCLI(configPath string, args []string) {
+	cfg, err := config.Load(configPath)
+	if err != nil {
+		fmt.Fprintf(os.Stderr, "loki: failed to load config: %v\n", err)
+		os.Exit(1)
+	}
+	mcpPath := mcp.DefaultConfigPath(cfg.ConfigDir)
+	mc, err := mcp.LoadConfig(mcpPath)
+	if err != nil {
+		fmt.Fprintf(os.Stderr, "loki: failed to load mcp config: %v\n", err)
+		os.Exit(1)
+	}
+	if len(args) == 0 || args[0] == "list" {
+		for name, sc := range mc.MCPServers {
+			fmt.Printf("%s\ttransport=%s\tcmd=%s\turl=%s\n", name, sc.Transport, sc.Command, sc.URL)
+		}
+		return
+	}
+	switch args[0] {
+	case "add":
+		if len(args) < 3 {
+			fmt.Fprintln(os.Stderr, "Usage: loki mcp add <name> <url-or-command> [args...]")
+			os.Exit(2)
+		}
+		target := args[2]
+		var entry mcp.ServerConfig
+		if strings.HasPrefix(target, "http://") || strings.HasPrefix(target, "https://") {
+			entry = mcp.ServerConfig{Transport: "http", URL: target}
+		} else {
+			entry = mcp.ServerConfig{Transport: "stdio", Command: target, Args: args[3:]}
+		}
+		mc.MCPServers[args[1]] = entry
+		if err := mcp.SaveConfig(mcpPath, mc); err != nil {
+			fmt.Fprintf(os.Stderr, "loki: save mcp config failed: %v\n", err)
+			os.Exit(1)
+		}
+		fmt.Printf("added MCP server %q to %s\n", args[1], mcpPath)
+	case "remove":
+		if len(args) < 2 {
+			fmt.Fprintln(os.Stderr, "Usage: loki mcp remove <name>")
+			os.Exit(2)
+		}
+		delete(mc.MCPServers, args[1])
+		if err := mcp.SaveConfig(mcpPath, mc); err != nil {
+			fmt.Fprintf(os.Stderr, "loki: save mcp config failed: %v\n", err)
+			os.Exit(1)
+		}
+		fmt.Printf("removed MCP server %q\n", args[1])
+	default:
+		fmt.Fprintln(os.Stderr, "Usage: loki mcp <list|add|remove>")
+		os.Exit(2)
 	}
 }

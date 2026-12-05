@@ -386,7 +386,14 @@ func (s *Server) runSessionPrompt(sess *session.Session, prompt string) {
 		slog.Info("running session prompt", "session_id", sess.ID, "model", model, "working_dir", sess.WorkingDir)
 
 		agentsMD, _, _ := lokictx.LoadAgentsMD(sess.WorkingDir, sess.WorkingDir, s.cfg.ConfigDir)
-		reg := tools.NewDefaultRegistry(sess.WorkingDir)
+		todoStore := tools.NewTodoStore(sess.ID, s.broker)
+		reg := tools.NewExpandedRegistry(sess.WorkingDir, todoStore)
+		if s.cfg != nil {
+			formatter := tools.NewFormatterRunner(s.cfg.ConfigDir)
+			reg.AddPostWriteHook(func(ctx context.Context, filePath string) string {
+				return formatter.FormatFile(ctx, filePath)
+			})
+		}
 		if s.lspMgr != nil {
 			reg.Register(tools.NewLspTool(sess.WorkingDir, s.lspMgr))
 			workDir := sess.WorkingDir

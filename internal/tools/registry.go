@@ -56,6 +56,20 @@ func NewDefaultRegistry(workDir string) *Registry {
 	return r
 }
 
+// NewExpandedRegistry creates a Registry pre-populated with all built-in tools plus
+// Milestone 8.2 expanded utilities (multi_edit, web_fetch, web_search, todo_write/read).
+func NewExpandedRegistry(workDir string, todoStore *TodoStore) *Registry {
+	r := NewDefaultRegistry(workDir)
+	r.Register(NewMultiEditTool(workDir))
+	r.Register(NewWebFetchTool(nil))
+	r.Register(NewWebSearchTool(nil))
+	if todoStore != nil {
+		r.Register(NewTodoWriteTool(todoStore))
+		r.Register(NewTodoReadTool(todoStore))
+	}
+	return r
+}
+
 // Register adds or replaces a tool in the registry.
 func (r *Registry) Register(t Tool) {
 	r.mu.Lock()
@@ -131,16 +145,29 @@ func (r *Registry) Execute(ctx context.Context, call agent.ToolUseCall) agent.To
 
 	if len(hooks) > 0 && (call.Name == "edit_file" || call.Name == "write_file" || call.Name == "multi_edit") {
 		var target struct {
-			Path  string   `json:"path"`
-			Paths []string `json:"paths"`
+			Path  string          `json:"path"`
+			Paths []string        `json:"paths"`
+			Edits []MultiEditHunk `json:"edits"`
 		}
 		if json.Unmarshal(call.InputJSON, &target) == nil {
+			seen := make(map[string]bool)
 			var paths []string
-			if target.Path != "" {
-				paths = append(paths, resolvePath(workDir, target.Path))
+			add := func(p string) {
+				if p == "" {
+					return
+				}
+				abs := resolvePath(workDir, p)
+				if !seen[abs] {
+					seen[abs] = true
+					paths = append(paths, abs)
+				}
 			}
+			add(target.Path)
 			for _, p := range target.Paths {
-				paths = append(paths, resolvePath(workDir, p))
+				add(p)
+			}
+			for _, h := range target.Edits {
+				add(h.Path)
 			}
 			for _, p := range paths {
 				for _, hook := range hooks {

@@ -193,24 +193,40 @@ func (t *StdioTransport) Close() error {
 	return nil
 }
 
-// SSETransport communicates with a remote HTTP/SSE MCP endpoint.
+// SSETransport communicates with a remote HTTP/SSE or Streamable HTTP MCP endpoint.
 type SSETransport struct {
-	url    string
-	client *http.Client
-	nextID atomic.Uint64
-	closed chan struct{}
-	once   sync.Once
+	url       string
+	headers   map[string]string
+	sessionID string
+	mu        sync.RWMutex
+	client    *http.Client
+	nextID    atomic.Uint64
+	closed    chan struct{}
+	once      sync.Once
 }
 
-// NewSSETransport creates an HTTP/SSE MCP transport.
+// NewSSETransport creates an HTTP/SSE or Streamable HTTP MCP transport.
 func NewSSETransport(url string) (*SSETransport, error) {
-	if strings.TrimSpace(url) == "" {
-		return nil, errors.New("mcp: sse transport requires url")
+	return NewHTTPTransport(ServerConfig{URL: url})
+}
+
+// NewHTTPTransport creates a configured HTTP/SSE/Streamable-HTTP transport supporting Bearer & custom headers.
+func NewHTTPTransport(cfg ServerConfig) (*SSETransport, error) {
+	if strings.TrimSpace(cfg.URL) == "" {
+		return nil, errors.New("mcp: http/sse transport requires url")
+	}
+	hdrs := make(map[string]string, len(cfg.Headers)+1)
+	for k, v := range cfg.Headers {
+		hdrs[k] = v
+	}
+	if strings.TrimSpace(cfg.BearerToken) != "" {
+		hdrs["Authorization"] = "Bearer " + strings.TrimSpace(cfg.BearerToken)
 	}
 	return &SSETransport{
-		url:    strings.TrimRight(url, "/"),
-		client: &http.Client{},
-		closed: make(chan struct{}),
+		url:     strings.TrimRight(cfg.URL, "/"),
+		headers: hdrs,
+		client:  &http.Client{},
+		closed:  make(chan struct{}),
 	}, nil
 }
 
@@ -232,6 +248,14 @@ func (t *SSETransport) Call(ctx context.Context, method string, params any) (jso
 	}
 	req.Header.Set("Content-Type", "application/json")
 	req.Header.Set("Accept", "application/json, text/event-stream")
+	for k, v := range t.headers {
+		req.Header.Set(k, v)
+	}
+	t.mu.RLock()
+	if t.sessionID != "" {
+		req.Header.Set("Mcp-Session-Id", t.sessionID)
+	}
+	t.mu.RUnlock()
 
 	resp, err := t.client.Do(req)
 	if err != nil {
@@ -239,9 +263,15 @@ func (t *SSETransport) Call(ctx context.Context, method string, params any) (jso
 	}
 	defer resp.Body.Close()
 
+	if sid := strings.TrimSpace(resp.Header.Get("Mcp-Session-Id")); sid != "" {
+		t.mu.Lock()
+		t.sessionID = sid
+		t.mu.Unlock()
+	}
+
 	if resp.StatusCode < 200 || resp.StatusCode >= 300 {
 		b, _ := io.ReadAll(io.LimitReader(resp.Body, 4096))
-		return nil, fmt.Errorf("mcp: sse status %d: %s", resp.StatusCode, strings.TrimSpace(string(b)))
+		return nil, fmt.Errorf("mcp: http status %d: %s", resp.StatusCode, strings.TrimSpace(string(b)))
 	}
 
 	var rawBody []byte
