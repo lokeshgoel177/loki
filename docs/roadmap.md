@@ -635,14 +635,14 @@ The roadmap is strictly guided by the architectural invariants defined in `docs/
 
 #### Milestone 9.4: Headless CI, HTTP Agent Server, NDJSON RPC & Multi-Language SDKs
 
-- [ ] **Headless One-Shot & CI Mode (`loki run` / `loki -p`):**
+- [x] **Headless One-Shot & CI Mode (`loki run` / `loki -p`):**
   - `loki run "<prompt>" [--agent <name>] [--model <id>] [--file <path>...] [--format text|json] [--attach <url>] [--session <id>]` matching both `opencode run` and `pi -p`.
   - Clean structured exit codes, stdin piping (`git diff | loki run "review this"`), and NDJSON event output for CI/CD automation.
-- [ ] **Headless HTTP / Agent Protocol Server (`loki serve` / `agentd --http`):**
+- [x] **Headless HTTP / Agent Protocol Server (`loki serve` / `agentd --http`):**
   - Expose OpenAPI-documented REST + SSE endpoints covering both OpenCode-style session routes AND Agent Protocol `/assistants`, `/threads`, `/runs` routes with bearer/mTLS auth (`internal/web`).
-- [ ] **Pi-Compatible Stdio NDJSON RPC Mode (`loki --mode rpc`):**
+- [x] **Pi-Compatible Stdio NDJSON RPC Mode (`loki --mode rpc`):**
   - Accept line-delimited JSON commands (`prompt`, `steer`, `follow_up`, `abort`, `compact`, `get_state`, `set_model`, `new_session`, `switch_branch`) over stdin and emit structured JSON events over stdout so editors or custom wrappers can embed Loki in any language.
-- [ ] **First-Class Client SDKs:**
+- [x] **First-Class Client SDKs:**
   - Harden Go `pkg/client` for embedded & daemon-attached usage (matching `createAgentSession()` ergonomics).
   - Add lightweight zero-dependency TypeScript (`sdk/typescript`) and Python (`sdk/python`) client packages targeting `agentd` HTTP/IPC/RPC.
 

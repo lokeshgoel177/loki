@@ -32,14 +32,15 @@ type Config struct {
 	ClientCAFile string // Optional CA bundle for mTLS client verification
 }
 
-// Server serves the embedded dashboard, REST metrics/sessions API, and SSE stream.
+// Server serves the embedded dashboard, REST metrics/sessions API, Agent Protocol routes, and SSE stream.
 type Server struct {
-	cfg       Config
-	sessions  *session.Manager
-	broker    *events.EventBroker
-	startedAt time.Time
-	httpSrv   *http.Server
-	listener  net.Listener
+	cfg           Config
+	sessions      *session.Manager
+	broker        *events.EventBroker
+	startedAt     time.Time
+	httpSrv       *http.Server
+	listener      net.Listener
+	promptHandler func(sess *session.Session, assistantID, prompt string)
 }
 
 // NewServer constructs a web dashboard Server.
@@ -63,6 +64,9 @@ func NewServer(cfg Config, sessions *session.Manager, broker *events.EventBroker
 	mux.Handle("/api/metrics", s.withAuth(http.HandlerFunc(s.handleMetrics)))
 	mux.Handle("/api/sessions", s.withAuth(http.HandlerFunc(s.handleSessions)))
 	mux.Handle("/api/events", s.withAuth(http.HandlerFunc(s.handleEvents)))
+	mux.Handle("/assistants/search", s.withAuth(http.HandlerFunc(s.handleAssistantsSearch)))
+	mux.Handle("/threads", s.withAuth(http.HandlerFunc(s.handleThreads)))
+	mux.Handle("/threads/", s.withAuth(http.HandlerFunc(s.handleThreadRoutes)))
 
 	s.httpSrv = &http.Server{
 		Addr:              cfg.ListenAddr,
@@ -215,6 +219,110 @@ func (s *Server) handleEvents(w http.ResponseWriter, r *http.Request) {
 			b, _ := json.Marshal(ev)
 			_, _ = fmt.Fprintf(w, "data: %s\n\n", string(b))
 			flusher.Flush()
+		}
+	}
+}
+
+// SetPromptHandler installs a callback invoked by Agent Protocol POST /threads/{id}/runs/stream.
+func (s *Server) SetPromptHandler(fn func(sess *session.Session, assistantID, prompt string)) {
+	s.promptHandler = fn
+}
+
+func (s *Server) handleAssistantsSearch(w http.ResponseWriter, r *http.Request) {
+	writeJSON(w, []map[string]string{
+		{"assistant_id": "native", "graph_id": "native_react", "name": "Loki Native ReAct"},
+		{"assistant_id": "plan", "graph_id": "plan", "name": "Loki Plan Mode"},
+		{"assistant_id": "explore", "graph_id": "explore", "name": "Loki Explorer"},
+	})
+}
+
+func (s *Server) handleThreads(w http.ResponseWriter, r *http.Request) {
+	if r.Method != http.MethodPost {
+		http.Error(w, "method not allowed", http.StatusMethodNotAllowed)
+		return
+	}
+	var body struct {
+		ThreadID string `json:"thread_id"`
+		Metadata struct {
+			WorkingDir string `json:"working_dir"`
+		} `json:"metadata"`
+	}
+	_ = json.NewDecoder(r.Body).Decode(&body)
+	if s.sessions == nil {
+		http.Error(w, "session manager unavailable", http.StatusServiceUnavailable)
+		return
+	}
+	sess := s.sessions.CreateSession(body.Metadata.WorkingDir, "")
+	if body.ThreadID != "" {
+		sess.ID = body.ThreadID
+	}
+	writeJSON(w, map[string]string{"thread_id": sess.ID, "working_dir": sess.WorkingDir})
+}
+
+func (s *Server) handleThreadRoutes(w http.ResponseWriter, r *http.Request) {
+	trimmed := strings.TrimPrefix(r.URL.Path, "/threads/")
+	parts := strings.Split(trimmed, "/")
+	if len(parts) < 3 || parts[1] != "runs" || parts[2] != "stream" {
+		http.NotFound(w, r)
+		return
+	}
+	threadID := parts[0]
+	var body struct {
+		AssistantID string         `json:"assistant_id"`
+		Input       map[string]any `json:"input"`
+	}
+	_ = json.NewDecoder(r.Body).Decode(&body)
+	prompt, _ := body.Input["prompt"].(string)
+
+	sess, ok := s.sessions.Get(threadID)
+	if !ok {
+		http.NotFound(w, r)
+		return
+	}
+	flusher, ok := w.(http.Flusher)
+	if !ok {
+		http.Error(w, "streaming unsupported", http.StatusInternalServerError)
+		return
+	}
+
+	w.Header().Set("Content-Type", "text/event-stream")
+	w.Header().Set("Cache-Control", "no-cache")
+
+	var sub *events.Subscriber
+	if s.broker != nil {
+		subID := fmt.Sprintf("ap-%s-%d", threadID, time.Now().UnixNano())
+		sub = s.broker.Subscribe(subID, []string{"session." + threadID + ".>"})
+		defer s.broker.Unsubscribe(subID)
+	}
+	if s.promptHandler != nil {
+		s.promptHandler(sess, body.AssistantID, prompt)
+	} else {
+		_, _ = fmt.Fprintf(w, "event: values\ndata: {\"thread_id\":%q}\n\n", threadID)
+		_, _ = fmt.Fprint(w, "data: [DONE]\n\n")
+		flusher.Flush()
+		return
+	}
+
+	if sub == nil {
+		return
+	}
+	for {
+		select {
+		case <-r.Context().Done():
+			return
+		case ev, ok := <-sub.Queue:
+			if !ok {
+				return
+			}
+			b, _ := json.Marshal(ev.Params)
+			evName := strings.TrimPrefix(ev.Method, "session."+threadID+".")
+			_, _ = fmt.Fprintf(w, "event: %s\ndata: %s\n\n", evName, string(b))
+			flusher.Flush()
+			if evName == "session.finished" || evName == "session.failed" {
+				_, _ = fmt.Fprint(w, "data: [DONE]\n\n")
+				flusher.Flush()
+				return
+			}
 		}
 	}
 }

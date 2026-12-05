@@ -50,4 +50,23 @@ func TestWebServer_EmbeddedDashboardAuthAndAPI(t *testing.T) {
 	if err := json.Unmarshal(rec.Body.Bytes(), &sessions); err != nil || len(sessions) != 1 {
 		t.Fatalf("unexpected sessions response: %s (err=%v)", rec.Body.String(), err)
 	}
+
+	// 4. Agent Protocol /threads + /runs/stream SSE verification
+	req = httptest.NewRequest(http.MethodPost, "/threads", strings.NewReader(`{"metadata":{"working_dir":"/work"}}`))
+	req.Header.Set("Authorization", "Bearer secret-token")
+	rec = httptest.NewRecorder()
+	srv.Handler().ServeHTTP(rec, req)
+	if rec.Code != http.StatusOK || !strings.Contains(rec.Body.String(), "thread_id") {
+		t.Fatalf("expected 200 thread creation, got %d: %s", rec.Code, rec.Body.String())
+	}
+	var tr map[string]string
+	_ = json.Unmarshal(rec.Body.Bytes(), &tr)
+
+	req = httptest.NewRequest(http.MethodPost, "/threads/"+tr["thread_id"]+"/runs/stream", strings.NewReader(`{"assistant_id":"native","input":{"prompt":"hi"}}`))
+	req.Header.Set("Authorization", "Bearer secret-token")
+	rec = httptest.NewRecorder()
+	srv.Handler().ServeHTTP(rec, req)
+	if rec.Code != http.StatusOK || !strings.Contains(rec.Body.String(), "data: [DONE]") {
+		t.Fatalf("expected SSE [DONE], got %d: %s", rec.Code, rec.Body.String())
+	}
 }

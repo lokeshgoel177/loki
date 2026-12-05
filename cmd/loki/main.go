@@ -5,6 +5,7 @@ import (
 	"encoding/json"
 	"flag"
 	"fmt"
+	"io"
 	"os"
 	"os/signal"
 	"path/filepath"
@@ -19,8 +20,11 @@ import (
 	"github.com/lokeshgoel177/loki/internal/llm"
 	"github.com/lokeshgoel177/loki/internal/mcp"
 	"github.com/lokeshgoel177/loki/internal/runtime/acp"
+	"github.com/lokeshgoel177/loki/internal/runtime/rpc"
 	"github.com/lokeshgoel177/loki/internal/service"
+	"github.com/lokeshgoel177/loki/internal/session"
 	"github.com/lokeshgoel177/loki/internal/tui"
+	"github.com/lokeshgoel177/loki/internal/web"
 )
 
 func main() {
@@ -30,6 +34,9 @@ func main() {
 	focus := flag.String("focus", "", "Focus area for compact command")
 	daysFlag := flag.Int("days", 30, "Lookback window in days for stats command (0 = all time)")
 	attachFile := flag.String("f", "", "Attach an image or PDF file to the prompt")
+	modeFlag := flag.String("mode", "", "Execution mode override (e.g. rpc)")
+	formatFlag := flag.String("format", "text", "Output format for headless run mode (text or json)")
+	printFlag := flag.Bool("p", false, "Non-interactive headless print mode")
 	flag.Parse()
 
 	args := flag.Args()
@@ -96,6 +103,51 @@ func main() {
 
 	ctx, cancel := context.WithCancel(context.Background())
 	defer cancel()
+
+	if len(args) > 0 && args[0] == "serve" {
+		addr := "127.0.0.1:7432"
+		if len(args) >= 2 {
+			addr = args[1]
+		}
+		mgr := session.NewManager(nil)
+		wsrv, err := web.NewServer(web.Config{ListenAddr: addr, AuthToken: os.Getenv("LOKI_HTTP_TOKEN")}, mgr, nil)
+		if err != nil {
+			fmt.Fprintf(os.Stderr, "loki: serve failed: %v\n", err)
+			os.Exit(1)
+		}
+		wsrv.SetPromptHandler(func(sess *session.Session, _ string, prompt string) {
+			sid, err := c.CreateSession(ctx, sess.WorkingDir, "")
+			if err == nil {
+				_ = c.SendPrompt(ctx, sid, prompt)
+			}
+		})
+		bound, err := wsrv.Start()
+		if err != nil {
+			fmt.Fprintf(os.Stderr, "loki: serve listen failed: %v\n", err)
+			os.Exit(1)
+		}
+		fmt.Printf("loki HTTP/Agent-Protocol server listening on http://%s\n", bound)
+		<-ctx.Done()
+		_ = wsrv.Stop(context.Background())
+		return
+	}
+
+	if *modeFlag == "rpc" {
+		if err := rpc.ServeNDJSON(ctx, os.Stdin, os.Stdout, &daemonRPCDriver{c: c}, *sessionID); err != nil && ctx.Err() == nil {
+			fmt.Fprintf(os.Stderr, "loki: rpc error: %v\n", err)
+			os.Exit(1)
+		}
+		return
+	}
+
+	if *printFlag || (len(args) > 0 && args[0] == "run") {
+		runArgs := args
+		if len(runArgs) > 0 && runArgs[0] == "run" {
+			runArgs = runArgs[1:]
+		}
+		runHeadlessCI(ctx, c, *sessionID, *attachFile, *formatFlag, runArgs)
+		return
+	}
 
 	if len(args) > 0 {
 		switch args[0] {
@@ -601,4 +653,95 @@ func (b *daemonACPBackend) Prompt(ctx context.Context, sessionID, text string, e
 
 func (b *daemonACPBackend) Cancel(ctx context.Context, sessionID string) error {
 	return b.c.CancelSession(ctx, sessionID)
+}
+
+type daemonRPCDriver struct {
+	c *client.Client
+}
+
+func (d *daemonRPCDriver) CreateSession(ctx context.Context, cwd string) (string, error) {
+	if cwd == "" {
+		cwd, _ = os.Getwd()
+	}
+	return d.c.CreateSession(ctx, cwd, "")
+}
+func (d *daemonRPCDriver) Prompt(ctx context.Context, sessionID, text, mode string) error {
+	return d.c.SendPromptWithMode(ctx, sessionID, text, mode)
+}
+func (d *daemonRPCDriver) Abort(ctx context.Context, sessionID string) error {
+	return d.c.CancelSession(ctx, sessionID)
+}
+func (d *daemonRPCDriver) Compact(ctx context.Context, sessionID, focus string) error {
+	return d.c.CompactSession(ctx, sessionID, focus)
+}
+func (d *daemonRPCDriver) SwitchBranch(ctx context.Context, sessionID, nodeID string) error {
+	return d.c.SwitchBranch(ctx, sessionID, nodeID, "")
+}
+func (d *daemonRPCDriver) GetState(ctx context.Context, sessionID string) (any, error) {
+	return d.c.AttachSession(ctx, sessionID, 0)
+}
+
+func runHeadlessCI(ctx context.Context, c *client.Client, sid, attachFile, format string, args []string) {
+	prompt := strings.TrimSpace(strings.Join(args, " "))
+	if info, err := os.Stdin.Stat(); err == nil && (info.Mode()&os.ModeCharDevice) == 0 {
+		if rawStdin, err := io.ReadAll(os.Stdin); err == nil && len(rawStdin) > 0 {
+			stdinText := strings.TrimSpace(string(rawStdin))
+			if stdinText != "" {
+				if prompt != "" {
+					prompt = stdinText + "\n\n" + prompt
+				} else {
+					prompt = stdinText
+				}
+			}
+		}
+	}
+	if attachFile != "" && prompt != "" {
+		if absFile, err := filepath.Abs(attachFile); err == nil {
+			prompt = "@" + absFile + " " + prompt
+		}
+	}
+	if prompt == "" {
+		fmt.Fprintln(os.Stderr, "Usage: loki run \"<prompt>\" [--format text|json]")
+		os.Exit(2)
+	}
+	var err error
+	if sid == "" {
+		cwd, _ := os.Getwd()
+		sid, err = c.CreateSession(ctx, cwd, "")
+		if err != nil {
+			fmt.Fprintf(os.Stderr, "loki: create session failed: %v\n", err)
+			os.Exit(1)
+		}
+	} else if err := c.ResumeSession(ctx, sid); err != nil {
+		fmt.Fprintf(os.Stderr, "loki: resume failed: %v\n", err)
+		os.Exit(1)
+	}
+	if err := c.SendPrompt(ctx, sid, prompt); err != nil {
+		fmt.Fprintf(os.Stderr, "loki: send prompt failed: %v\n", err)
+		os.Exit(1)
+	}
+	if strings.EqualFold(format, "json") {
+		for {
+			select {
+			case <-ctx.Done():
+				return
+			case env, ok := <-c.Events():
+				if !ok {
+					return
+				}
+				b, _ := json.Marshal(env)
+				fmt.Println(string(b))
+				if env.Method == "session.finished" {
+					return
+				}
+				if env.Method == "session.failed" {
+					os.Exit(1)
+				}
+			}
+		}
+	}
+	if err := client.RenderStream(ctx, c, sid, os.Stdout); err != nil && ctx.Err() == nil {
+		fmt.Fprintf(os.Stderr, "loki: run error: %v\n", err)
+		os.Exit(1)
+	}
 }

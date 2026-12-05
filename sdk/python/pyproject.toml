@@ -1,0 +1,10 @@
+[build-system]
+requires = ["setuptools>=61.0"]
+build-backend = "setuptools.build_meta"
+
+[project]
+name = "loki-agent-sdk"
+version = "1.4.0"
+description = "Lightweight Python client and LangGraph bridge for Loki agentd"
+requires-python = ">=3.10"
+dependencies = []
