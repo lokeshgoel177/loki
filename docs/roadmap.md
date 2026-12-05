@@ -196,13 +196,13 @@ The roadmap is strictly guided by the architectural invariants defined in `docs/
 
 #### Milestone 1.6: Ingestion Truncation Gate, Context Management & `AGENTS.md`
 
-- [ ] Implement output truncation gate (`internal/truncation`):
+- [x] Implement output truncation gate (`internal/truncation`):
   - Intercepts all tool stdout/stderr before context insertion.
   - Rules: Max 500 lines, max 40KB. If exceeded, retains first 200 + last 100 lines with `[truncated: N lines omitted]` indicator.
-- [ ] Implement project context loader (`internal/context`):
+- [x] Implement project context loader (`internal/context`):
   - Discovery hierarchy: `~/.config/loki/AGENTS.md` -> `<repo>/AGENTS.md` -> `<repo>/.loki/AGENTS.md` -> `<cwd>/AGENTS.md` (supports `AGENTS.md`, `Agents.md`, and `agents.md`).
   - Injects parsed guidelines into the cached static system prompt prefix.
-- [ ] Implement context compaction engine:
+- [x] Implement context compaction engine:
   - Token budget tracker with model-specific counters.
   - Auto-compaction: Triggers when session token count reaches 75% of context window capacity.
   - Compaction loop: Pauses agent loop, asks LLM to produce structured summary (goals, files modified, test results, next steps), and compresses history down to `[Cached Prefix] + [Summary] + [Last 2 Turns]`.
