@@ -108,3 +108,31 @@ end)
 		t.Fatalf("timed out waiting for Lua event hook notification")
 	}
 }
+
+func TestLuaEngine_LifecycleHooksAndCustomCommands(t *testing.T) {
+	dir := t.TempDir()
+	plugPath := filepath.Join(dir, "hooks.lua")
+	_ = os.WriteFile(plugPath, []byte(`
+		loki.hooks.on("tool.execute.before", function(arg)
+			return arg .. "|redacted"
+		end)
+		loki.commands.register("hello", "Greets user", function(args)
+			return "hi:" .. args
+		end)
+	`), 0o644)
+
+	eng := NewEngine(nil, nil, dir, DefaultCapabilities(), time.Second)
+	defer eng.Close()
+	if err := eng.LoadFile(plugPath); err != nil {
+		t.Fatal(err)
+	}
+
+	out, err := eng.InvokeHook(context.Background(), "tool.execute.before", "cmd")
+	if err != nil || out != "cmd|redacted" {
+		t.Fatalf("InvokeHook = %q err=%v", out, err)
+	}
+	cmdOut, found, err := eng.RunCommand(context.Background(), "/hello", "world")
+	if err != nil || !found || cmdOut != "hi:world" {
+		t.Fatalf("RunCommand = %q found=%v err=%v", cmdOut, found, err)
+	}
+}

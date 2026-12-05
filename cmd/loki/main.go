@@ -19,6 +19,7 @@ import (
 	"github.com/lokeshgoel177/loki/internal/config"
 	"github.com/lokeshgoel177/loki/internal/llm"
 	"github.com/lokeshgoel177/loki/internal/mcp"
+	"github.com/lokeshgoel177/loki/internal/pkgmgr"
 	"github.com/lokeshgoel177/loki/internal/runtime/acp"
 	"github.com/lokeshgoel177/loki/internal/runtime/rpc"
 	"github.com/lokeshgoel177/loki/internal/service"
@@ -55,6 +56,14 @@ func main() {
 	}
 	if len(args) > 0 && args[0] == "mcp" {
 		handleMCPCLI(*configPath, args[1:])
+		return
+	}
+	if len(args) > 0 && (args[0] == "pkg" || args[0] == "install") {
+		pkgArgs := args[1:]
+		if args[0] == "install" {
+			pkgArgs = append([]string{"install"}, pkgArgs...)
+		}
+		handlePkgCLI(*configPath, pkgArgs)
 		return
 	}
 
@@ -679,6 +688,77 @@ func (d *daemonRPCDriver) SwitchBranch(ctx context.Context, sessionID, nodeID st
 }
 func (d *daemonRPCDriver) GetState(ctx context.Context, sessionID string) (any, error) {
 	return d.c.AttachSession(ctx, sessionID, 0)
+}
+
+func handlePkgCLI(configPath string, args []string) {
+	cfg, err := config.Load(configPath)
+	if err != nil {
+		fmt.Fprintf(os.Stderr, "loki: load config failed: %v\n", err)
+		os.Exit(1)
+	}
+	baseDir := cfg.ConfigDir
+	scope := "user"
+	var filtered []string
+	for _, a := range args {
+		if a == "--project" || a == "-project" {
+			cwd, _ := os.Getwd()
+			baseDir = filepath.Join(cwd, ".loki")
+			scope = "project"
+			continue
+		}
+		if a == "--global" || a == "-global" {
+			continue
+		}
+		filtered = append(filtered, a)
+	}
+
+	mgr := pkgmgr.NewManager(baseDir, scope)
+	if len(filtered) == 0 || filtered[0] == "list" {
+		list, err := mgr.List()
+		if err != nil {
+			fmt.Fprintf(os.Stderr, "loki: pkg list failed: %v\n", err)
+			os.Exit(1)
+		}
+		for _, p := range list {
+			fmt.Printf("%s\tscope=%s\tskills=%d\tagents=%d\tplugins=%d\n",
+				p.Name, p.Scope, len(p.Skills), len(p.Agents), len(p.LuaPlugins))
+		}
+		return
+	}
+	switch filtered[0] {
+	case "install":
+		if len(filtered) < 2 {
+			fmt.Fprintln(os.Stderr, "Usage: loki pkg install <git-url|local-path> [--project]")
+			os.Exit(2)
+		}
+		ctx, cancel := context.WithTimeout(context.Background(), 30*time.Second)
+		defer cancel()
+		pm, err := mgr.Install(ctx, filtered[1])
+		if err != nil {
+			fmt.Fprintf(os.Stderr, "loki: pkg install failed: %v\n", err)
+			os.Exit(1)
+		}
+		fmt.Printf("installed %s (skills=%v agents=%v commands=%v lua=%v langgraph=%v)\n",
+			pm.Name, pm.Skills, pm.Agents, pm.Commands, pm.LuaPlugins, pm.HasLangGraph)
+	case "remove":
+		if len(filtered) < 2 {
+			fmt.Fprintln(os.Stderr, "Usage: loki pkg remove <name> [--project]")
+			os.Exit(2)
+		}
+		ok, err := mgr.Remove(filtered[1])
+		if err != nil {
+			fmt.Fprintf(os.Stderr, "loki: pkg remove failed: %v\n", err)
+			os.Exit(1)
+		}
+		if !ok {
+			fmt.Printf("package %q not installed\n", filtered[1])
+			return
+		}
+		fmt.Printf("removed package %q\n", filtered[1])
+	default:
+		fmt.Fprintln(os.Stderr, "Usage: loki pkg <install|list|remove> [--project]")
+		os.Exit(2)
+	}
 }
 
 func runHeadlessCI(ctx context.Context, c *client.Client, sid, attachFile, format string, args []string) {

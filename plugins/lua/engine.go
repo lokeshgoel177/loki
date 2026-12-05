@@ -45,11 +45,25 @@ type Engine struct {
 	caps        Capabilities
 	execTimeout time.Duration
 
-	mu      sync.Mutex
-	plugins []*loadedPlugin
-	ctx     context.Context
-	cancel  context.CancelFunc
-	wg      sync.WaitGroup
+	mu       sync.Mutex
+	plugins  []*loadedPlugin
+	hooks    map[string][]luaHook
+	commands map[string]luaCommand
+	ctx      context.Context
+	cancel   context.CancelFunc
+	wg       sync.WaitGroup
+}
+
+type luaHook struct {
+	lp *loadedPlugin
+	fn *glua.LFunction
+}
+
+type luaCommand struct {
+	Name        string
+	Description string
+	lp          *loadedPlugin
+	fn          *glua.LFunction
 }
 
 type loadedPlugin struct {
@@ -71,6 +85,8 @@ func NewEngine(broker *events.EventBroker, registry *tools.Registry, workDir str
 		bashTool:    tools.NewBashTool(workDir, execTimeout),
 		caps:        caps,
 		execTimeout: execTimeout,
+		hooks:       make(map[string][]luaHook),
+		commands:    make(map[string]luaCommand),
 		ctx:         ctx,
 		cancel:      cancel,
 	}
@@ -290,7 +306,86 @@ func (e *Engine) installLokiAPI(lp *loadedPlugin) {
 	}))
 	L.SetField(lokiMod, "bash", bashTbl)
 
+	// loki.hooks.on(hookName, callback) — Milestone 10.2 lifecycle intercepts:
+	// before_agent_start, context.transform, session.before_compact,
+	// tool.execute.before, tool.execute.after, session.tree.before_branch
+	hooksTbl := L.NewTable()
+	L.SetField(hooksTbl, "on", L.NewFunction(func(L *glua.LState) int {
+		hookName := L.CheckString(1)
+		cb := L.CheckFunction(2)
+		e.mu.Lock()
+		e.hooks[hookName] = append(e.hooks[hookName], luaHook{lp: lp, fn: cb})
+		e.mu.Unlock()
+		return 0
+	}))
+	L.SetField(lokiMod, "hooks", hooksTbl)
+
+	// loki.commands.register(name, description, callback)
+	cmdsTbl := L.NewTable()
+	L.SetField(cmdsTbl, "register", L.NewFunction(func(L *glua.LState) int {
+		name := strings.TrimPrefix(strings.TrimSpace(L.CheckString(1)), "/")
+		desc := L.CheckString(2)
+		cb := L.CheckFunction(3)
+		if name != "" {
+			e.mu.Lock()
+			e.commands[name] = luaCommand{Name: name, Description: desc, lp: lp, fn: cb}
+			e.mu.Unlock()
+		}
+		return 0
+	}))
+	L.SetField(lokiMod, "commands", cmdsTbl)
+
 	L.SetGlobal("loki", lokiMod)
+}
+
+// InvokeHook invokes all registered Lua callbacks for hookName with payload JSON string,
+// threading modified string results sequentially across plugins.
+func (e *Engine) InvokeHook(ctx context.Context, hookName, payload string) (string, error) {
+	e.mu.Lock()
+	list := append([]luaHook(nil), e.hooks[hookName]...)
+	e.mu.Unlock()
+
+	cur := payload
+	for _, h := range list {
+		h.lp.mu.Lock()
+		runCtx, cancel := context.WithTimeout(ctx, e.execTimeout)
+		h.lp.state.SetContext(runCtx)
+		err := h.lp.state.CallByParam(glua.P{Fn: h.fn, NRet: 1, Protect: true}, glua.LString(cur))
+		if err == nil {
+			ret := h.lp.state.Get(-1)
+			h.lp.state.Pop(1)
+			if ret.Type() == glua.LTString {
+				cur = ret.String()
+			}
+		}
+		cancel()
+		h.lp.mu.Unlock()
+		if err != nil {
+			return cur, fmt.Errorf("lua hook %s: %w", hookName, err)
+		}
+	}
+	return cur, nil
+}
+
+// RunCommand executes a custom Lua slash command registered via loki.commands.register.
+func (e *Engine) RunCommand(ctx context.Context, name, args string) (string, bool, error) {
+	e.mu.Lock()
+	cmd, ok := e.commands[strings.TrimPrefix(strings.TrimSpace(name), "/")]
+	e.mu.Unlock()
+	if !ok {
+		return "", false, nil
+	}
+	cmd.lp.mu.Lock()
+	defer cmd.lp.mu.Unlock()
+	runCtx, cancel := context.WithTimeout(ctx, e.execTimeout)
+	defer cancel()
+	cmd.lp.state.SetContext(runCtx)
+	if err := cmd.lp.state.CallByParam(glua.P{Fn: cmd.fn, NRet: 1, Protect: true}, glua.LString(args)); err != nil {
+		return "", true, fmt.Errorf("lua command %s: %w", name, err)
+	}
+	ret := cmd.lp.state.Get(-1)
+	cmd.lp.state.Pop(1)
+	return ret.String(), true, nil
 }
 
 // Close unsubscribes all Lua event hooks and closes all plugin VMs.

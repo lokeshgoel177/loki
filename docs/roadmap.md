@@ -669,11 +669,11 @@ The roadmap is strictly guided by the architectural invariants defined in `docs/
 
 #### Milestone 10.2: Shareable Package Manager (`loki pkg`) & Extended Lua Extension API
 
-- [ ] Expand `plugins/api` & `plugins/lua` for complete OpenCode/Pi parity:
+- [x] Expand `plugins/api` & `plugins/lua` for complete OpenCode/Pi parity:
   - Lifecycle & pipeline hooks: `before_agent_start`, `context.transform`, `session.before_compact`, `tool.execute.before` (can rewrite args or short-circuit), `tool.execute.after` (post-process/redact output), `session.tree.before_branch`.
   - UI & command registration: `loki.commands.register(name, opts, fn)`, `loki.tui.register_widget(...)`, `loki.themes.register(...)`, custom interactive dialogs.
   - Custom runtime registration: allow Lua plugins or manifest descriptors to wire local HTTP/NDJSON external agents into `internal/runtime`.
-- [ ] Implement declarative Package Manager (`loki pkg` / `loki install`):
+- [x] Implement declarative Package Manager (`loki pkg` / `loki install`):
   - Install, update, pin, list, and remove community/team extension bundles from Git URLs, tarballs, or local directories (`--global` vs `--project` in `.loki/packages.json`).
   - A single package can bundle `SKILL.md` directories, `.loki/agents/*.md`, `.loki/commands/*.md`, `plugins/*.lua`, themes, and `langgraph.json` templates—with explicit capability summary displayed before activation.
 
