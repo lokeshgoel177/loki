@@ -172,13 +172,13 @@ The roadmap is strictly guided by the architectural invariants defined in `docs/
 
 #### Milestone 1.4: LLM Provider with Ephemeral Prompt Caching
 
-- [ ] Define generic LLM provider interface (`internal/llm`):
+- [x] Define generic LLM provider interface (`internal/llm`):
   ```go
   type Provider interface {
       StreamChat(ctx context.Context, req ChatRequest) (<-chan StreamChunk, error)
   }
   ```
-- [ ] Implement Anthropic Claude Messages API adapter:
+- [x] Implement Anthropic Claude Messages API adapter:
   - Server-Sent Events (SSE) parser emitting chunks and token counters.
   - **Ephemeral Prompt Caching:** Place `cache_control: {"type": "ephemeral"}` breakpoint on the static prefix (system instructions + tool schemas + `AGENTS.md`).
   - Error recovery: transient network retry with jittered exponential backoff.
