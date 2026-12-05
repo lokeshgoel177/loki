@@ -11,6 +11,7 @@ import (
 	"sync/atomic"
 
 	"github.com/lokeshgoel177/loki/internal/agent"
+	"github.com/lokeshgoel177/loki/internal/agents"
 	"github.com/lokeshgoel177/loki/internal/auth"
 	"github.com/lokeshgoel177/loki/internal/commands"
 	lokictx "github.com/lokeshgoel177/loki/internal/context"
@@ -30,6 +31,7 @@ type providerBridge struct {
 	provider      llm.Provider
 	providerName  string
 	model         string
+	systemPrompt  string
 	thinkingLevel llm.ThinkingLevel
 	agentsMD      string
 	sessionID     string
@@ -72,9 +74,14 @@ func (b *providerBridge) StreamChat(ctx context.Context, messages []agent.ChatMe
 		}
 	}
 
+	sysPrompt := strings.TrimSpace(b.systemPrompt)
+	if sysPrompt == "" {
+		sysPrompt = "You are Loki, a helpful coding assistant."
+	}
+
 	ch, err := b.provider.StreamChat(ctx, llm.ChatRequest{
 		Model:         b.model,
-		SystemPrompt:  "You are Loki, a helpful coding assistant.",
+		SystemPrompt:  sysPrompt,
 		AgentsMD:      b.agentsMD,
 		Tools:         llmTools,
 		Messages:      llmMsgs,
@@ -431,6 +438,22 @@ func (s *Server) runSessionPrompt(sess *session.Session, prompt string) {
 		// Expand /skill:<name> or Markdown slash command templates before entering the ReAct loop.
 		prompt = expandPromptTemplate(s.ctx, prompt, sess.WorkingDir, configDir, discoveredSkills)
 
+		primaryMode := agents.ModeBuild
+		if rawMode, ok := sess.GetMetadata("primary_mode"); ok {
+			if ms, ok := rawMode.(string); ok && ms == string(agents.ModePlan) {
+				primaryMode = agents.ModePlan
+			}
+		}
+		profiles := agents.Discover(sess.WorkingDir, sess.WorkingDir, configDir)
+		activeProfile := profiles[string(primaryMode)]
+		if matched, stripped, ok := agents.ResolveMention(prompt, profiles); ok {
+			activeProfile = matched
+			prompt = stripped
+			if matched.Model != "" {
+				model = matched.Model
+			}
+		}
+
 		todoStore := tools.NewTodoStore(sess.ID, s.broker)
 		reg := tools.NewExpandedRegistry(sess.WorkingDir, todoStore)
 		if len(discoveredSkills) > 0 {
@@ -454,6 +477,9 @@ func (s *Server) runSessionPrompt(sess *session.Session, prompt string) {
 			})
 		}
 		thinkingLevel := llm.ThinkingLevel(strings.TrimSpace(os.Getenv("LOKI_THINKING_LEVEL")))
+		if activeProfile.ThinkingLevel != "" {
+			thinkingLevel = llm.ThinkingLevel(activeProfile.ThinkingLevel)
+		}
 		if rawTL, ok := sess.GetMetadata("thinking_level"); ok {
 			if tl, ok := rawTL.(string); ok && tl != "" {
 				thinkingLevel = llm.ThinkingLevel(tl)
@@ -462,6 +488,7 @@ func (s *Server) runSessionPrompt(sess *session.Session, prompt string) {
 		bridge := &providerBridge{
 			provider:      provider,
 			model:         model,
+			systemPrompt:  activeProfile.SystemPrompt,
 			thinkingLevel: thinkingLevel,
 			agentsMD:      agentsMD,
 			sessionID:     sess.ID,
@@ -469,7 +496,9 @@ func (s *Server) runSessionPrompt(sess *session.Session, prompt string) {
 			store:         s.store,
 			registry:      llm.NewDefaultModelRegistry(),
 		}
-		eng := agent.NewEngine(bridge, reg, s.broker, reg.Definitions())
+		filteredDefs := agents.FilterToolDefinitions(reg.Definitions(), activeProfile, primaryMode)
+		filteredExec := agents.NewModeFilteredExecutor(reg, activeProfile, primaryMode)
+		eng := agent.NewEngine(bridge, filteredExec, s.broker, filteredDefs)
 
 		var history []agent.ChatMessage
 		for _, item := range sess.History() {

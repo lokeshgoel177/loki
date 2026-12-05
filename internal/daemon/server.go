@@ -13,6 +13,7 @@ import (
 	"sync"
 	"time"
 
+	"github.com/lokeshgoel177/loki/internal/agents"
 	"github.com/lokeshgoel177/loki/internal/config"
 	"github.com/lokeshgoel177/loki/internal/events"
 	"github.com/lokeshgoel177/loki/internal/ipc"
@@ -568,6 +569,39 @@ func (s *Server) dispatchEnvelope(fc *protocol.FramedConn, env *protocol.Message
 		}
 		sess.SetMetadata("thinking_level", params.Level)
 		return writeResult(map[string]string{"status": "ok", "thinking_level": params.Level})
+
+	case "session.set_mode":
+		var params struct {
+			SessionID string `json:"session_id"`
+			Mode      string `json:"mode"` // "build" or "plan"
+		}
+		if err := json.Unmarshal(env.Params, &params); err != nil || params.SessionID == "" {
+			return writeErr(protocol.ErrCodeInvalidParams, "session_id is required")
+		}
+		sess, ok := s.sessions.Get(params.SessionID)
+		if !ok {
+			return writeErr(protocol.ErrCodeInvalidParams, "session not found")
+		}
+		mode := strings.ToLower(strings.TrimSpace(params.Mode))
+		if mode != "build" && mode != "plan" {
+			return writeErr(protocol.ErrCodeInvalidParams, "mode must be build or plan")
+		}
+		sess.SetMetadata("primary_mode", mode)
+		return writeResult(map[string]string{"status": "ok", "mode": mode})
+
+	case "agent.list":
+		var params struct {
+			WorkingDir string `json:"working_dir"`
+		}
+		if len(env.Params) > 0 {
+			_ = json.Unmarshal(env.Params, &params)
+		}
+		cfgDir := ""
+		if s.cfg != nil {
+			cfgDir = s.cfg.ConfigDir
+		}
+		profiles := agents.Discover(params.WorkingDir, params.WorkingDir, cfgDir)
+		return writeResult(agents.ListSorted(profiles))
 
 	case "session.tree":
 		var params struct {

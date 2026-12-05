@@ -575,13 +575,13 @@ The roadmap is strictly guided by the architectural invariants defined in `docs/
 
 #### Milestone 8.4: Primary Modes (`plan`/`build`), Custom Agents & Pluggable Compaction
 
-- [ ] Implement Primary Modes (`build` vs. `plan`) toggled instantaneously with `Tab`:
+- [x] Implement Primary Modes (`build` vs. `plan`) toggled instantaneously with `Tab`:
   - **`build` mode:** Full workspace modification & bash access governed by configured permission policy.
   - **`plan` mode:** Read-only & research-focused system prompt override + tool/permission guard denying file writes/mutations outside explicit `.loki/plans/*.md` design docs unless user promotes/approves.
-- [ ] Declarative Custom Agent Profiles (`.loki/agents/*.md`, `~/.config/loki/agents/*.md`):
+- [x] Declarative Custom Agent Profiles (`.loki/agents/*.md`, `~/.config/loki/agents/*.md`):
   - Frontmatter fields: `name`, `description`, `mode` (`primary` | `subagent` | `all`), `model`, `thinking_level`, `temperature`, `max_steps`, `tools` allow/deny wildcards, `permissions` overrides, `mcp_servers`, and `runtime` (binding either Loki ReAct or an external runtime like LangGraph!).
   - Built-in default subagents: `@explore` (fast read-only codebase scout on lightweight model), `@general` (isolated full-capability worker), `@reviewer` (diff/security auditor), plus interactive parent-child session drill-down in TUI/IDE.
-- [ ] Pluggable Context Engineering & Compaction Hooks (Pi parity):
+- [x] Pluggable Context Engineering & Compaction Hooks (Pi parity):
   - Expose lifecycle intercepts (`before_agent_start`, `context.transform`, `session_before_compact`) to both Lua plugins (`plugins/lua`) and RPC/SDK extensions.
   - Support custom compaction strategies (topic-aware summarization, custom summarization model override, pinned anchor messages immune to pruning).
 

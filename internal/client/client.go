@@ -501,6 +501,15 @@ func (c *Client) SetThinkingLevel(ctx context.Context, sessionID, level string) 
 	return err
 }
 
+// SetPrimaryMode toggles between "build" (full access) and "plan" (read-only) mode.
+func (c *Client) SetPrimaryMode(ctx context.Context, sessionID, mode string) error {
+	_, err := c.Call(ctx, "session.set_mode", map[string]string{
+		"session_id": sessionID,
+		"mode":       mode,
+	})
+	return err
+}
+
 // DaemonStatus queries daemon uptime, active sessions, and memory consumption.
 func (c *Client) DaemonStatus(ctx context.Context) (*DaemonStatusInfo, error) {
 	res, err := c.Call(ctx, "daemon.status", nil)

@@ -56,6 +56,7 @@ type Model struct {
 	client        *client.Client
 	sessionID     string
 	modelName     string
+	primaryMode   string
 	thinkingLevel string
 	totalTokens   int
 	totalCostUSD  float64
@@ -104,6 +105,7 @@ func NewModel(c *client.Client, sessionID string) Model {
 		client:        c,
 		sessionID:     sessionID,
 		modelName:     "claude-sonnet-4-20250514",
+		primaryMode:   "build",
 		thinkingLevel: "off",
 		chatVP:        chatVP,
 		toolsVP:   toolsVP,
@@ -409,6 +411,15 @@ func (m Model) Update(msg tea.Msg) (tea.Model, tea.Cmd) {
 				}
 				return m, nil
 			}
+			if val == "/plan" || val == "/build" {
+				mode := strings.TrimPrefix(val, "/")
+				m.primaryMode = mode
+				if m.client != nil && m.sessionID != "" {
+					_ = m.client.SetPrimaryMode(context.Background(), m.sessionID, mode)
+				}
+				m.AppendChatLine("[system] mode -> " + strings.ToUpper(mode))
+				return m, nil
+			}
 			if val == "/diff" && m.client != nil && m.sessionID != "" {
 				if patch, err := m.client.DiffSession(context.Background(), m.sessionID); err == nil {
 					m.SetDiffPreview(patch)
@@ -660,8 +671,8 @@ func (m Model) View() string {
 		split = lipgloss.JoinVertical(lipgloss.Left, split, modalStyle.Render(strings.Join(rows, "\n")))
 	}
 
-	status := statusBarStyle.Render(fmt.Sprintf(" session=%s | model=%s | think=%s | tok=%d | $%.4f | q=%d/%d | scroll=%.0f%% ",
-		m.sessionID, m.modelName, m.thinkingLevel, m.totalTokens, m.totalCostUSD, m.steerCount, m.followUpCount, m.chatVP.ScrollPercent()*100))
+	status := statusBarStyle.Render(fmt.Sprintf(" session=%s | mode=%s | model=%s | think=%s | tok=%d | $%.4f | q=%d/%d | scroll=%.0f%% ",
+		m.sessionID, strings.ToUpper(m.primaryMode), m.modelName, m.thinkingLevel, m.totalTokens, m.totalCostUSD, m.steerCount, m.followUpCount, m.chatVP.ScrollPercent()*100))
 
 	return lipgloss.JoinVertical(lipgloss.Left, split, m.input.View(), status)
 }
