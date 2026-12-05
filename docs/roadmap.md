@@ -654,15 +654,15 @@ The roadmap is strictly guided by the architectural invariants defined in `docs/
 
 #### Milestone 10.1: Next-Gen TUI Ergonomics, Vim Mode, Themes & Keybindings
 
-- [ ] **Full Vim Keybinding Mode & External `$EDITOR` Integration:**
+- [x] **Full Vim Keybinding Mode & External `$EDITOR` Integration:**
   - Optional `vim` modal input editor (`INSERT` / `NORMAL` / `VISUAL`, `hjkl`, motions, operators) + `Ctrl+X Ctrl+E` (or `/editor`) to compose large prompts in `$EDITOR` (`nvim`, `code --wait`, `notepad`) and pull contents cleanly back on save/close.
-- [ ] **Live Theme Engine (`internal/tui/themes.go`):**
+- [x] **Live Theme Engine (`internal/tui/themes.go`):**
   - Built-in theme pack (Tokyo Night, Catppuccin Mocha/Latte, Gruvbox, Dracula, Nord, One Dark, Solarized, System ANSI) + custom JSON/TOML themes (`~/.config/loki/themes/*.json` with variable inheritance matching Pi/OpenCode).
   - `/themes` interactive live-preview switcher & `/reload` hot-reload without restarting `agentd`.
-- [ ] **Customizable Keybindings & Leader Workflows:**
+- [x] **Customizable Keybindings & Leader Workflows:**
   - Load user overrides from `~/.config/loki/keybindings.json` supporting OpenCode leader chords (`Ctrl+X ...`) and Pi shortcuts (`Ctrl+L` model selector, `Shift+Tab` mode/thinking cycle, `Ctrl+O` toggle collapsible tool/thinking bodies, `Ctrl+R` fuzzy session search, `Escape` abort).
   - `/hotkeys` modal rendering active bindings cleanly.
-- [ ] **Interactive Autocomplete & Rich Session Widgets:**
+- [x] **Interactive Autocomplete & Rich Session Widgets:**
   - Real-time fuzzy popup completions in input box for `/` slash commands + templates, `@` workspace files + agents/subagents + MCP resources + LangGraph assistants.
   - Persistent status footer showing active agent mode (`BUILD` / `PLAN` / `LANGGRAPH`), active model + thinking level, context window bar (`%` used + tokens), and cumulative session USD cost.
   - Live Graph / Multi-Agent Pipeline visualizer widget when running `LangGraphRuntime` or `internal/orchestrator`.

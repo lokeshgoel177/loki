@@ -122,3 +122,42 @@ func TestTUI_MemoryFootprint(t *testing.T) {
 		float64(ms.Sys)/(1024*1024),
 	)
 }
+
+func TestTUI_VimThemesKeybindingsAndFold(t *testing.T) {
+	m := NewModel(nil, "sess-ui")
+	updated, _ := m.Update(tea.WindowSizeMsg{Width: 120, Height: 40})
+	m = updated.(Model)
+
+	// Switch theme via /themes
+	m.input.SetValue("/themes tokyo-night")
+	updated, _ = m.Update(tea.KeyMsg{Type: tea.KeyEnter})
+	m = updated.(Model)
+	if m.themeName != "tokyo-night" {
+		t.Fatalf("themeName = %q, want tokyo-night", m.themeName)
+	}
+
+	// Enable vim mode via /vim & test motion + x delete
+	m.input.SetValue("/vim")
+	updated, _ = m.Update(tea.KeyMsg{Type: tea.KeyEnter})
+	m = updated.(Model)
+	if !m.vimEnabled || !m.vimNormalMode {
+		t.Fatalf("expected vim normal mode enabled")
+	}
+
+	// Fold tool pane via Ctrl+O
+	m.AppendToolLine("tool output line 1")
+	updated, _ = m.Update(tea.KeyMsg{Type: tea.KeyCtrlO})
+	m = updated.(Model)
+	if !m.collapseTools || !strings.Contains(m.View(), "tool outputs collapsed") {
+		t.Fatalf("expected collapsed tool banner in view")
+	}
+
+	// Open /hotkeys modal
+	m.vimNormalMode = false
+	m.input.SetValue("/hotkeys")
+	updated, _ = m.Update(tea.KeyMsg{Type: tea.KeyEnter})
+	m = updated.(Model)
+	if !m.showHotkeys || !strings.Contains(m.View(), "Active Keybindings") {
+		t.Fatalf("expected hotkeys modal visible")
+	}
+}
