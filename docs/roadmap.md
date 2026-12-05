@@ -501,13 +501,13 @@ The roadmap is strictly guided by the architectural invariants defined in `docs/
 
 #### Milestone 7.1: Session Tree DAG, Branching & Pi JSONL Interop
 
-- [ ] Upgrade SQLite session storage schema (`internal/store`):
+- [x] Upgrade SQLite session storage schema (`internal/store`):
   - Add `parent_id`, `branch_label`, `entry_type` (`message`, `compaction`, `branch_summary`, `custom`, `snapshot_ref`), and `sessions.head_node_id` pointer.
   - Write idempotent migration preserving existing flat Phase 1–5 sessions as linear chains (`parent_id = prev_id`).
-- [ ] Implement tree traversal & branch context linearization (`internal/session/tree.go`):
+- [x] Implement tree traversal & branch context linearization (`internal/session/tree.go`):
   - Reconstruct active LLM context by walking `head_node_id -> root`, respecting compaction checkpoints and branch summaries along that path.
   - Automatic branch summary generation (optional toggle) when switching between sibling branches so insights from abandoned explorations carry forward concisely.
-- [ ] Tree UI & CLI/slash commands:
+- [x] Tree UI & CLI/slash commands:
   - `/tree`: Interactive ASCII tree navigator in TUI & Web dashboard showing user prompts, branch points, timestamps, bookmarked labels, and branch folding; select any node to rewind/switch branch non-destructively.
   - `/fork [<node-id>]`: Spin an earlier branch point out into a new independent `session_id`.
   - `/clone`: Duplicate the active branch history into a fresh session.

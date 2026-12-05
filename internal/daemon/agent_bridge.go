@@ -410,6 +410,25 @@ func (s *Server) runSessionPrompt(sess *session.Session, prompt string) {
 				history = append(history, msg)
 			}
 		}
+		if len(history) == 0 && s.store != nil {
+			if branchMsgs, err := s.store.LinearizeBranch(s.ctx, sess.ID, ""); err == nil {
+				for _, bm := range branchMsgs {
+					role := agent.RoleUser
+					if bm.Role == "assistant" {
+						role = agent.RoleAssistant
+					}
+					text := bm.Content
+					var unq string
+					if json.Unmarshal([]byte(bm.Content), &unq) == nil {
+						text = unq
+					}
+					history = append(history, agent.ChatMessage{
+						Role:    role,
+						Content: []agent.ContentBlock{{Type: agent.BlockTypeText, Text: text}},
+					})
+				}
+			}
+		}
 
 		updated, runErr := eng.RunTurn(sess.Context(), sess, history, prompt)
 		if runErr != nil {

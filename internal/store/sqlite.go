@@ -23,6 +23,7 @@ type SessionRecord struct {
 	WorkingDir string
 	GitBranch  string
 	State      string
+	HeadNodeID string
 	Metadata   string
 	CreatedAt  time.Time
 	UpdatedAt  time.Time
@@ -30,12 +31,15 @@ type SessionRecord struct {
 
 // MessageRecord mirrors a row in the messages table.
 type MessageRecord struct {
-	ID         string
-	SessionID  string
-	Role       string
-	Content    string
-	TokenCount int
-	CreatedAt  time.Time
+	ID          string
+	SessionID   string
+	ParentID    string
+	BranchLabel string
+	EntryType   string
+	Role        string
+	Content     string
+	TokenCount  int
+	CreatedAt   time.Time
 }
 
 // ToolCallRecord mirrors a row in the tool_calls table.
@@ -236,7 +240,55 @@ func migrate(db *sql.DB) error {
 			return fmt.Errorf("store: migrate: %w", err)
 		}
 	}
+
+	// Idempotent Milestone 7.1 tree-DAG schema upgrades.
+	upgrades := []struct {
+		table string
+		col   string
+		ddl   string
+	}{
+		{"sessions", "head_node_id", `ALTER TABLE sessions ADD COLUMN head_node_id TEXT NOT NULL DEFAULT '';`},
+		{"messages", "parent_id", `ALTER TABLE messages ADD COLUMN parent_id TEXT NOT NULL DEFAULT '';`},
+		{"messages", "branch_label", `ALTER TABLE messages ADD COLUMN branch_label TEXT NOT NULL DEFAULT '';`},
+		{"messages", "entry_type", `ALTER TABLE messages ADD COLUMN entry_type TEXT NOT NULL DEFAULT 'message';`},
+	}
+	for _, u := range upgrades {
+		has, err := hasColumn(db, u.table, u.col)
+		if err != nil {
+			return fmt.Errorf("store: inspect %s.%s: %w", u.table, u.col, err)
+		}
+		if !has {
+			if _, err := db.Exec(u.ddl); err != nil {
+				return fmt.Errorf("store: upgrade %s.%s: %w", u.table, u.col, err)
+			}
+		}
+	}
 	return nil
+}
+
+func hasColumn(db *sql.DB, table, col string) (bool, error) {
+	rows, err := db.Query(fmt.Sprintf("PRAGMA table_info(%s);", table))
+	if err != nil {
+		return false, err
+	}
+	defer rows.Close()
+	for rows.Next() {
+		var (
+			cid     int
+			name    string
+			typ     string
+			notnull int
+			dflt    sql.NullString
+			pk      int
+		)
+		if err := rows.Scan(&cid, &name, &typ, &notnull, &dflt, &pk); err != nil {
+			return false, err
+		}
+		if name == col {
+			return true, nil
+		}
+	}
+	return false, rows.Err()
 }
 
 // UpsertSession inserts or updates a session row.
@@ -268,12 +320,12 @@ func (s *Store) UpsertSession(ctx context.Context, rec SessionRecord) error {
 // GetSession retrieves a session by ID.
 func (s *Store) GetSession(ctx context.Context, id string) (*SessionRecord, error) {
 	row := s.db.QueryRowContext(ctx, `
-		SELECT id, working_dir, git_branch, state, metadata, created_at, updated_at
+		SELECT id, working_dir, git_branch, state, head_node_id, metadata, created_at, updated_at
 		FROM sessions WHERE id = ?
 	`, id)
 
 	var rec SessionRecord
-	if err := row.Scan(&rec.ID, &rec.WorkingDir, &rec.GitBranch, &rec.State, &rec.Metadata, &rec.CreatedAt, &rec.UpdatedAt); err != nil {
+	if err := row.Scan(&rec.ID, &rec.WorkingDir, &rec.GitBranch, &rec.State, &rec.HeadNodeID, &rec.Metadata, &rec.CreatedAt, &rec.UpdatedAt); err != nil {
 		return nil, err
 	}
 	return &rec, nil
@@ -282,7 +334,7 @@ func (s *Store) GetSession(ctx context.Context, id string) (*SessionRecord, erro
 // ListSessions returns sessions ordered by updated_at descending.
 func (s *Store) ListSessions(ctx context.Context) ([]SessionRecord, error) {
 	rows, err := s.db.QueryContext(ctx, `
-		SELECT id, working_dir, git_branch, state, metadata, created_at, updated_at
+		SELECT id, working_dir, git_branch, state, head_node_id, metadata, created_at, updated_at
 		FROM sessions ORDER BY updated_at DESC
 	`)
 	if err != nil {
@@ -293,7 +345,7 @@ func (s *Store) ListSessions(ctx context.Context) ([]SessionRecord, error) {
 	var out []SessionRecord
 	for rows.Next() {
 		var rec SessionRecord
-		if err := rows.Scan(&rec.ID, &rec.WorkingDir, &rec.GitBranch, &rec.State, &rec.Metadata, &rec.CreatedAt, &rec.UpdatedAt); err != nil {
+		if err := rows.Scan(&rec.ID, &rec.WorkingDir, &rec.GitBranch, &rec.State, &rec.HeadNodeID, &rec.Metadata, &rec.CreatedAt, &rec.UpdatedAt); err != nil {
 			return nil, err
 		}
 		out = append(out, rec)
@@ -301,23 +353,37 @@ func (s *Store) ListSessions(ctx context.Context) ([]SessionRecord, error) {
 	return out, rows.Err()
 }
 
-// AppendMessage inserts a message record.
+// AppendMessage inserts a message tree node, linking ParentID to the current head_node_id
+// if unset, and updates sessions.head_node_id to the newly inserted node.
 func (s *Store) AppendMessage(ctx context.Context, rec MessageRecord) error {
 	if rec.CreatedAt.IsZero() {
 		rec.CreatedAt = time.Now().UTC()
 	}
+	if rec.EntryType == "" {
+		rec.EntryType = "message"
+	}
+	if rec.ParentID == "" {
+		var curHead string
+		_ = s.db.QueryRowContext(ctx, `SELECT head_node_id FROM sessions WHERE id = ?`, rec.SessionID).Scan(&curHead)
+		rec.ParentID = curHead
+	}
+
 	_, err := s.db.ExecContext(ctx, `
-		INSERT INTO messages (id, session_id, role, content, token_count, created_at)
-		VALUES (?, ?, ?, ?, ?, ?)
-	`, rec.ID, rec.SessionID, rec.Role, rec.Content, rec.TokenCount, rec.CreatedAt)
-	return err
+		INSERT INTO messages (id, session_id, parent_id, branch_label, entry_type, role, content, token_count, created_at)
+		VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?)
+	`, rec.ID, rec.SessionID, rec.ParentID, rec.BranchLabel, rec.EntryType, rec.Role, rec.Content, rec.TokenCount, rec.CreatedAt)
+	if err != nil {
+		return err
+	}
+	_, _ = s.db.ExecContext(ctx, `UPDATE sessions SET head_node_id = ?, updated_at = ? WHERE id = ?`, rec.ID, time.Now().UTC(), rec.SessionID)
+	return nil
 }
 
 // ListMessages returns all messages for a session in chronological order.
 func (s *Store) ListMessages(ctx context.Context, sessionID string) ([]MessageRecord, error) {
 	rows, err := s.db.QueryContext(ctx, `
-		SELECT id, session_id, role, content, token_count, created_at
-		FROM messages WHERE session_id = ? ORDER BY created_at ASC
+		SELECT id, session_id, parent_id, branch_label, entry_type, role, content, token_count, created_at
+		FROM messages WHERE session_id = ? ORDER BY created_at ASC, rowid ASC
 	`, sessionID)
 	if err != nil {
 		return nil, err
@@ -327,7 +393,7 @@ func (s *Store) ListMessages(ctx context.Context, sessionID string) ([]MessageRe
 	var out []MessageRecord
 	for rows.Next() {
 		var rec MessageRecord
-		if err := rows.Scan(&rec.ID, &rec.SessionID, &rec.Role, &rec.Content, &rec.TokenCount, &rec.CreatedAt); err != nil {
+		if err := rows.Scan(&rec.ID, &rec.SessionID, &rec.ParentID, &rec.BranchLabel, &rec.EntryType, &rec.Role, &rec.Content, &rec.TokenCount, &rec.CreatedAt); err != nil {
 			return nil, err
 		}
 		out = append(out, rec)

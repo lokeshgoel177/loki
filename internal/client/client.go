@@ -323,6 +323,99 @@ type UsageStats struct {
 	ByModel         []UsageModelSummary `json:"by_model"`
 }
 
+// TreeNodeInfo mirrors a branch node returned by session.tree.
+type TreeNodeInfo struct {
+	ID          string `json:"id"`
+	ParentID    string `json:"parent_id,omitempty"`
+	BranchLabel string `json:"branch_label,omitempty"`
+	EntryType   string `json:"entry_type"`
+	Role        string `json:"role"`
+	Preview     string `json:"preview"`
+	Depth       int    `json:"depth"`
+	IsActive    bool   `json:"is_active"`
+}
+
+// SessionTreeInfo describes the branching DAG of a session.
+type SessionTreeInfo struct {
+	SessionID  string         `json:"session_id"`
+	HeadNodeID string         `json:"head_node_id"`
+	Nodes      []TreeNodeInfo `json:"nodes"`
+}
+
+// GetSessionTree retrieves the branching conversation DAG for a session.
+func (c *Client) GetSessionTree(ctx context.Context, sessionID string) (*SessionTreeInfo, error) {
+	res, err := c.Call(ctx, "session.tree", map[string]string{"session_id": sessionID})
+	if err != nil {
+		return nil, err
+	}
+	var out SessionTreeInfo
+	if err := json.Unmarshal(res, &out); err != nil {
+		return nil, err
+	}
+	return &out, nil
+}
+
+// SwitchBranch moves the active leaf pointer to targetNodeID.
+func (c *Client) SwitchBranch(ctx context.Context, sessionID, targetNodeID, summary string) error {
+	_, err := c.Call(ctx, "session.switch_branch", map[string]string{
+		"session_id":     sessionID,
+		"target_node_id": targetNodeID,
+		"branch_summary": summary,
+	})
+	return err
+}
+
+// ForkSession forks a session branch (at nodeID, or current head when empty) into a new session.
+func (c *Client) ForkSession(ctx context.Context, sessionID, nodeID string) (string, error) {
+	res, err := c.Call(ctx, "session.fork", map[string]string{
+		"session_id": sessionID,
+		"node_id":    nodeID,
+	})
+	if err != nil {
+		return "", err
+	}
+	var out struct {
+		SessionID string `json:"session_id"`
+	}
+	if err := json.Unmarshal(res, &out); err != nil {
+		return "", err
+	}
+	return out.SessionID, nil
+}
+
+// ExportPiJSONL exports a session tree in Pi v3 JSONL format.
+func (c *Client) ExportPiJSONL(ctx context.Context, sessionID string) (string, error) {
+	res, err := c.Call(ctx, "session.export_jsonl", map[string]string{"session_id": sessionID})
+	if err != nil {
+		return "", err
+	}
+	var out struct {
+		JSONL string `json:"jsonl"`
+	}
+	if err := json.Unmarshal(res, &out); err != nil {
+		return "", err
+	}
+	return out.JSONL, nil
+}
+
+// ImportPiJSONL imports a Pi v3 JSONL session file and returns the new session ID.
+func (c *Client) ImportPiJSONL(ctx context.Context, workingDir, jsonl string) (string, error) {
+	res, err := c.Call(ctx, "session.import_jsonl", map[string]string{
+		"working_dir": workingDir,
+		"jsonl":       jsonl,
+	})
+	if err != nil {
+		return "", err
+	}
+	var out struct {
+		SessionID string `json:"session_id"`
+	}
+	if err := json.Unmarshal(res, &out); err != nil {
+		return "", err
+	}
+	return out.SessionID, nil
+}
+
 // GetUsageStats queries daemon SQLite token and cost statistics for the past N days (0 = all time).
 func (c *Client) GetUsageStats(ctx context.Context, days int) (*UsageStats, error) {
 	res, err := c.Call(ctx, "usage.stats", map[string]int{"days": days})

@@ -188,6 +188,84 @@ func main() {
 			}
 			return
 
+		case "tree":
+			if *sessionID == "" {
+				fmt.Fprintln(os.Stderr, "Usage: loki --session <id> tree")
+				os.Exit(2)
+			}
+			tree, err := c.GetSessionTree(ctx, *sessionID)
+			if err != nil {
+				fmt.Fprintf(os.Stderr, "loki: tree failed: %v\n", err)
+				os.Exit(1)
+			}
+			for _, n := range tree.Nodes {
+				marker := "o"
+				if n.ID == tree.HeadNodeID {
+					marker = "*"
+				} else if n.IsActive {
+					marker = "+"
+				}
+				fmt.Printf("%s%s %s (%s): %s\n", strings.Repeat("  ", n.Depth), marker, n.ID, n.Role, n.Preview)
+			}
+			return
+
+		case "fork", "clone":
+			if *sessionID == "" {
+				fmt.Fprintln(os.Stderr, "Usage: loki --session <id> fork [node_id]")
+				os.Exit(2)
+			}
+			nodeID := ""
+			if len(args) >= 2 && args[0] == "fork" {
+				nodeID = args[1]
+			}
+			newID, err := c.ForkSession(ctx, *sessionID, nodeID)
+			if err != nil {
+				fmt.Fprintf(os.Stderr, "loki: %s failed: %v\n", args[0], err)
+				os.Exit(1)
+			}
+			fmt.Printf("created session: %s\n", newID)
+			return
+
+		case "session":
+			if len(args) < 3 {
+				fmt.Fprintln(os.Stderr, "Usage: loki session <export <id> <file>|import <file>>")
+				os.Exit(2)
+			}
+			switch args[1] {
+			case "export":
+				if len(args) < 4 {
+					fmt.Fprintln(os.Stderr, "Usage: loki session export <session_id> <out.jsonl>")
+					os.Exit(2)
+				}
+				jsonl, err := c.ExportPiJSONL(ctx, args[2])
+				if err != nil {
+					fmt.Fprintf(os.Stderr, "loki: export failed: %v\n", err)
+					os.Exit(1)
+				}
+				if err := os.WriteFile(args[3], []byte(jsonl), 0o600); err != nil {
+					fmt.Fprintf(os.Stderr, "loki: write export failed: %v\n", err)
+					os.Exit(1)
+				}
+				fmt.Printf("exported %s -> %s\n", args[2], args[3])
+			case "import":
+				raw, err := os.ReadFile(args[2])
+				if err != nil {
+					fmt.Fprintf(os.Stderr, "loki: read import failed: %v\n", err)
+					os.Exit(1)
+				}
+				cwd, _ := os.Getwd()
+				sid, err := c.ImportPiJSONL(ctx, cwd, string(raw))
+				if err != nil {
+					fmt.Fprintf(os.Stderr, "loki: import failed: %v\n", err)
+					os.Exit(1)
+				}
+				fmt.Printf("imported session: %s\n", sid)
+			default:
+				fmt.Fprintln(os.Stderr, "Usage: loki session <export <id> <file>|import <file>>")
+				os.Exit(2)
+			}
+			return
+
 		case "tui":
 			sid := strings.TrimSpace(*sessionID)
 			if sid == "" {

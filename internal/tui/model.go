@@ -77,6 +77,11 @@ type Model struct {
 	paletteItems []PaletteItem
 	paletteIdx   int
 
+	// Interactive session tree modal (/tree)
+	showTree  bool
+	treeNodes []client.TreeNodeInfo
+	treeIdx   int
+
 	// Interactive permission modal
 	permPrompt *PermissionPrompt
 	OnPerm     func(reqID, decision string)
@@ -187,6 +192,38 @@ func (m Model) Update(msg tea.Msg) (tea.Model, tea.Cmd) {
 			return m, nil
 		}
 
+		// 2b. Session tree DAG modal navigation
+		if m.showTree {
+			switch msg.String() {
+			case "esc":
+				m.showTree = false
+			case "up", "k":
+				if m.treeIdx > 0 {
+					m.treeIdx--
+				}
+			case "down", "j":
+				if m.treeIdx < len(m.treeNodes)-1 {
+					m.treeIdx++
+				}
+			case "enter":
+				if m.treeIdx >= 0 && m.treeIdx < len(m.treeNodes) && m.client != nil {
+					node := m.treeNodes[m.treeIdx]
+					_ = m.client.SwitchBranch(context.Background(), m.sessionID, node.ID, "")
+					m.AppendChatLine("[system] switched branch to " + node.ID)
+				}
+				m.showTree = false
+			case "f":
+				if m.treeIdx >= 0 && m.treeIdx < len(m.treeNodes) && m.client != nil {
+					node := m.treeNodes[m.treeIdx]
+					if newID, err := m.client.ForkSession(context.Background(), m.sessionID, node.ID); err == nil {
+						m.AppendChatLine("[system] forked into session " + newID)
+					}
+				}
+				m.showTree = false
+			}
+			return m, nil
+		}
+
 		// 3. Global shortcuts
 		switch msg.String() {
 		case "ctrl+c":
@@ -256,6 +293,29 @@ func (m Model) Update(msg tea.Msg) (tea.Model, tea.Cmd) {
 			if val == "/" {
 				m.showPalette = true
 				m.paletteIdx = 0
+				return m, nil
+			}
+			if val == "/tree" && m.client != nil && m.sessionID != "" {
+				if tree, err := m.client.GetSessionTree(context.Background(), m.sessionID); err == nil {
+					m.treeNodes = tree.Nodes
+					m.treeIdx = 0
+					m.showTree = true
+				}
+				return m, nil
+			}
+			if strings.HasPrefix(val, "/fork") && m.client != nil && m.sessionID != "" {
+				nodeID := strings.TrimSpace(strings.TrimPrefix(val, "/fork"))
+				if newID, err := m.client.ForkSession(context.Background(), m.sessionID, nodeID); err == nil {
+					m.AppendChatLine("[system] forked into session " + newID)
+				} else {
+					m.AppendChatLine("[error] fork failed: " + err.Error())
+				}
+				return m, nil
+			}
+			if val == "/clone" && m.client != nil && m.sessionID != "" {
+				if newID, err := m.client.ForkSession(context.Background(), m.sessionID, ""); err == nil {
+					m.AppendChatLine("[system] cloned session -> " + newID)
+				}
 				return m, nil
 			}
 			if val != "" {
@@ -459,6 +519,21 @@ func (m Model) View() string {
 			strings.Join(renderedBtns, "  "),
 		))
 		split = lipgloss.JoinVertical(lipgloss.Left, split, modal)
+	} else if m.showTree {
+		var rows []string
+		rows = append(rows, titleStyle.Render("Session Tree (Enter: switch branch, f: fork, Esc: close)"))
+		for i, n := range m.treeNodes {
+			cursor := "  "
+			if i == m.treeIdx {
+				cursor = "> "
+			}
+			marker := "o"
+			if n.IsActive {
+				marker = "*"
+			}
+			rows = append(rows, fmt.Sprintf("%s%s%s %s (%s): %s", cursor, strings.Repeat("  ", n.Depth), marker, n.ID, n.Role, n.Preview))
+		}
+		split = lipgloss.JoinVertical(lipgloss.Left, split, modalStyle.Render(strings.Join(rows, "\n")))
 	} else if m.showPalette {
 		var rows []string
 		rows = append(rows, titleStyle.Render("Command Palette (Esc to close)"))

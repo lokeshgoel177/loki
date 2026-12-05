@@ -496,6 +496,94 @@ func (s *Server) dispatchEnvelope(fc *protocol.FramedConn, env *protocol.Message
 		sess.SetMetadata("thinking_level", params.Level)
 		return writeResult(map[string]string{"status": "ok", "thinking_level": params.Level})
 
+	case "session.tree":
+		var params struct {
+			SessionID string `json:"session_id"`
+		}
+		if err := json.Unmarshal(env.Params, &params); err != nil || params.SessionID == "" {
+			return writeErr(protocol.ErrCodeInvalidParams, "session_id is required")
+		}
+		if s.store == nil {
+			return writeErr(protocol.ErrCodeInternalError, "store unavailable")
+		}
+		tree, err := s.store.GetSessionTree(s.ctx, params.SessionID)
+		if err != nil {
+			return writeErr(protocol.ErrCodeInvalidParams, err.Error())
+		}
+		return writeResult(tree)
+
+	case "session.switch_branch":
+		var params struct {
+			SessionID     string `json:"session_id"`
+			TargetNodeID  string `json:"target_node_id"`
+			BranchSummary string `json:"branch_summary"`
+		}
+		if err := json.Unmarshal(env.Params, &params); err != nil || params.SessionID == "" {
+			return writeErr(protocol.ErrCodeInvalidParams, "session_id is required")
+		}
+		if s.store == nil {
+			return writeErr(protocol.ErrCodeInternalError, "store unavailable")
+		}
+		if err := s.store.SwitchBranch(s.ctx, params.SessionID, params.TargetNodeID, params.BranchSummary); err != nil {
+			return writeErr(protocol.ErrCodeInvalidParams, err.Error())
+		}
+		if sess, ok := s.sessions.Get(params.SessionID); ok {
+			sess.SetHistory(nil) // rehydrate on next turn from active branch
+		}
+		return writeResult(map[string]string{"status": "switched", "head_node_id": params.TargetNodeID})
+
+	case "session.fork":
+		var params struct {
+			SessionID string `json:"session_id"`
+			NodeID    string `json:"node_id"`
+			NewID     string `json:"new_session_id"`
+		}
+		if err := json.Unmarshal(env.Params, &params); err != nil || params.SessionID == "" {
+			return writeErr(protocol.ErrCodeInvalidParams, "session_id is required")
+		}
+		if s.store == nil {
+			return writeErr(protocol.ErrCodeInternalError, "store unavailable")
+		}
+		forkID, err := s.store.ForkSession(s.ctx, params.SessionID, params.NodeID, params.NewID)
+		if err != nil {
+			return writeErr(protocol.ErrCodeInvalidParams, err.Error())
+		}
+		return writeResult(map[string]string{"session_id": forkID})
+
+	case "session.export_jsonl":
+		var params struct {
+			SessionID string `json:"session_id"`
+		}
+		if err := json.Unmarshal(env.Params, &params); err != nil || params.SessionID == "" {
+			return writeErr(protocol.ErrCodeInvalidParams, "session_id is required")
+		}
+		if s.store == nil {
+			return writeErr(protocol.ErrCodeInternalError, "store unavailable")
+		}
+		data, err := s.store.ExportPiJSONL(s.ctx, params.SessionID)
+		if err != nil {
+			return writeErr(protocol.ErrCodeInvalidParams, err.Error())
+		}
+		return writeResult(map[string]string{"jsonl": string(data)})
+
+	case "session.import_jsonl":
+		var params struct {
+			WorkingDir string `json:"working_dir"`
+			SessionID  string `json:"session_id"`
+			JSONL      string `json:"jsonl"`
+		}
+		if err := json.Unmarshal(env.Params, &params); err != nil || params.JSONL == "" {
+			return writeErr(protocol.ErrCodeInvalidParams, "jsonl is required")
+		}
+		if s.store == nil {
+			return writeErr(protocol.ErrCodeInternalError, "store unavailable")
+		}
+		sid, err := s.store.ImportPiJSONL(s.ctx, params.WorkingDir, params.SessionID, strings.NewReader(params.JSONL))
+		if err != nil {
+			return writeErr(protocol.ErrCodeInvalidParams, err.Error())
+		}
+		return writeResult(map[string]string{"session_id": sid})
+
 	case "usage.stats":
 		var params struct {
 			Days int `json:"days"`
