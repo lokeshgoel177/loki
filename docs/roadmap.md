@@ -314,7 +314,7 @@ The roadmap is strictly guided by the architectural invariants defined in `docs/
 
 #### Milestone 3.2: Neovim Integration Plugin (`loki.nvim`)
 
-- [ ] Create native Neovim plugin written in Lua:
+- [x] Create native Neovim plugin written in Lua:
   - Direct IPC connection to `agentd` via Unix socket / Windows named pipe.
   - Session attachment inside Neovim split buffers.
   - Inline code actions: Send visual selection to Loki as context.
