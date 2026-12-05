@@ -338,7 +338,7 @@ The roadmap is strictly guided by the architectural invariants defined in `docs/
 
 #### Milestone 4.1: Multi-Agent Orchestration Engine
 
-- [ ] Multi-Agent Coordination Protocol within `agentd`:
+- [x] Multi-Agent Coordination Protocol within `agentd`:
   - Role-based subagents:
     - **Planner:** Breaks requirements into dependency graphs and milestones.
     - **Coder:** Implements file edits and structural modifications.
