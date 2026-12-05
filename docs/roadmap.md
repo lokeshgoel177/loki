@@ -210,15 +210,15 @@ The roadmap is strictly guided by the architectural invariants defined in `docs/
 
 #### Milestone 1.7: SQLite Persistence & Artifact Disk Store
 
-- [ ] Embed SQLite engine (using CGO-free `modernc.org/sqlite`).
-- [ ] Enable WAL mode (`PRAGMA journal_mode=WAL; PRAGMA synchronous=NORMAL; PRAGMA foreign_keys=ON; PRAGMA busy_timeout=5000;`).
-- [ ] Database schema migrations:
+- [x] Embed SQLite engine (using CGO-free `modernc.org/sqlite`).
+- [x] Enable WAL mode (`PRAGMA journal_mode=WAL; PRAGMA synchronous=NORMAL; PRAGMA foreign_keys=ON; PRAGMA busy_timeout=5000;`).
+- [x] Database schema migrations:
   - `sessions` (id, working_dir, git_branch, state, metadata, created_at, updated_at)
   - `messages` (id, session_id, role, content, token_count, created_at)
   - `tool_calls` (id, session_id, message_id, tool_name, input_json, output_text, output_ref, status, exit_code, duration_ms, created_at)
   - `permissions` (id, session_id, tool_name, command, decision, created_at)
   - `compactions` (id, session_id, summary, old_tokens, new_tokens, created_at)
-- [ ] Artifact disk manager: Tool outputs exceeding 64KB are written to `~/.loki/artifacts/<session_id>/<hash>.txt` and referenced by `output_ref` in SQLite.
+- [x] Artifact disk manager: Tool outputs exceeding 64KB are written to `~/.loki/artifacts/<session_id>/<hash>.txt` and referenced by `output_ref` in SQLite.
 
 #### Milestone 1.8: Minimal Terminal CLI Thin Client (`loki`)
 

@@ -1,0 +1,328 @@
+package store
+
+import (
+	"context"
+	"database/sql"
+	"fmt"
+	"os"
+	"path/filepath"
+	"time"
+
+	_ "modernc.org/sqlite"
+)
+
+// Store wraps SQLite persistence and artifact spilling for agentd.
+type Store struct {
+	db        *sql.DB
+	artifacts *ArtifactStore
+}
+
+// SessionRecord mirrors a row in the sessions table.
+type SessionRecord struct {
+	ID         string
+	WorkingDir string
+	GitBranch  string
+	State      string
+	Metadata   string
+	CreatedAt  time.Time
+	UpdatedAt  time.Time
+}
+
+// MessageRecord mirrors a row in the messages table.
+type MessageRecord struct {
+	ID         string
+	SessionID  string
+	Role       string
+	Content    string
+	TokenCount int
+	CreatedAt  time.Time
+}
+
+// ToolCallRecord mirrors a row in the tool_calls table.
+type ToolCallRecord struct {
+	ID         string
+	SessionID  string
+	MessageID  string
+	ToolName   string
+	InputJSON  string
+	OutputText string
+	OutputRef  string
+	Status     string
+	ExitCode   int
+	DurationMs int64
+	CreatedAt  time.Time
+}
+
+// PermissionRecord mirrors a row in the permissions table.
+type PermissionRecord struct {
+	ID        string
+	SessionID string
+	ToolName  string
+	Command   string
+	Decision  string
+	CreatedAt time.Time
+}
+
+// CompactionRecord mirrors a row in the compactions table.
+type CompactionRecord struct {
+	ID        string
+	SessionID string
+	Summary   string
+	OldTokens int
+	NewTokens int
+	CreatedAt time.Time
+}
+
+// Open initializes the SQLite database at <lokiDir>/loki.db, configures WAL
+// pragmas, and applies schema migrations.
+func Open(lokiDir string) (*Store, error) {
+	if err := os.MkdirAll(lokiDir, 0o755); err != nil {
+		return nil, fmt.Errorf("store: mkdir %s: %w", lokiDir, err)
+	}
+
+	dbPath := filepath.Join(lokiDir, "loki.db")
+	db, err := sql.Open("sqlite", dbPath)
+	if err != nil {
+		return nil, fmt.Errorf("store: open sqlite: %w", err)
+	}
+
+	// Single writer pool avoids SQLITE_BUSY under concurrent goroutines.
+	db.SetMaxOpenConns(1)
+
+	pragmas := []string{
+		"PRAGMA journal_mode=WAL;",
+		"PRAGMA synchronous=NORMAL;",
+		"PRAGMA foreign_keys=ON;",
+		"PRAGMA busy_timeout=5000;",
+	}
+	for _, p := range pragmas {
+		if _, err := db.Exec(p); err != nil {
+			_ = db.Close()
+			return nil, fmt.Errorf("store: pragma %q: %w", p, err)
+		}
+	}
+
+	if err := migrate(db); err != nil {
+		_ = db.Close()
+		return nil, err
+	}
+
+	return &Store{
+		db:        db,
+		artifacts: NewArtifactStore(lokiDir),
+	}, nil
+}
+
+// Close closes the underlying SQLite connection.
+func (s *Store) Close() error {
+	if s.db == nil {
+		return nil
+	}
+	return s.db.Close()
+}
+
+// Artifacts returns the associated ArtifactStore.
+func (s *Store) Artifacts() *ArtifactStore {
+	return s.artifacts
+}
+
+func migrate(db *sql.DB) error {
+	stmts := []string{
+		`CREATE TABLE IF NOT EXISTS sessions (
+			id TEXT PRIMARY KEY,
+			working_dir TEXT NOT NULL,
+			git_branch TEXT NOT NULL DEFAULT '',
+			state TEXT NOT NULL,
+			metadata TEXT NOT NULL DEFAULT '{}',
+			created_at DATETIME NOT NULL,
+			updated_at DATETIME NOT NULL
+		);`,
+		`CREATE TABLE IF NOT EXISTS messages (
+			id TEXT PRIMARY KEY,
+			session_id TEXT NOT NULL REFERENCES sessions(id) ON DELETE CASCADE,
+			role TEXT NOT NULL,
+			content TEXT NOT NULL,
+			token_count INTEGER NOT NULL DEFAULT 0,
+			created_at DATETIME NOT NULL
+		);`,
+		`CREATE TABLE IF NOT EXISTS tool_calls (
+			id TEXT PRIMARY KEY,
+			session_id TEXT NOT NULL REFERENCES sessions(id) ON DELETE CASCADE,
+			message_id TEXT NOT NULL DEFAULT '',
+			tool_name TEXT NOT NULL,
+			input_json TEXT NOT NULL,
+			output_text TEXT NOT NULL DEFAULT '',
+			output_ref TEXT NOT NULL DEFAULT '',
+			status TEXT NOT NULL,
+			exit_code INTEGER NOT NULL DEFAULT 0,
+			duration_ms INTEGER NOT NULL DEFAULT 0,
+			created_at DATETIME NOT NULL
+		);`,
+		`CREATE TABLE IF NOT EXISTS permissions (
+			id TEXT PRIMARY KEY,
+			session_id TEXT NOT NULL REFERENCES sessions(id) ON DELETE CASCADE,
+			tool_name TEXT NOT NULL,
+			command TEXT NOT NULL,
+			decision TEXT NOT NULL,
+			created_at DATETIME NOT NULL
+		);`,
+		`CREATE TABLE IF NOT EXISTS compactions (
+			id TEXT PRIMARY KEY,
+			session_id TEXT NOT NULL REFERENCES sessions(id) ON DELETE CASCADE,
+			summary TEXT NOT NULL,
+			old_tokens INTEGER NOT NULL,
+			new_tokens INTEGER NOT NULL,
+			created_at DATETIME NOT NULL
+		);`,
+		`CREATE INDEX IF NOT EXISTS idx_messages_session ON messages(session_id, created_at);`,
+		`CREATE INDEX IF NOT EXISTS idx_tool_calls_session ON tool_calls(session_id, created_at);`,
+	}
+
+	for _, stmt := range stmts {
+		if _, err := db.Exec(stmt); err != nil {
+			return fmt.Errorf("store: migrate: %w", err)
+		}
+	}
+	return nil
+}
+
+// UpsertSession inserts or updates a session row.
+func (s *Store) UpsertSession(ctx context.Context, rec SessionRecord) error {
+	now := time.Now().UTC()
+	if rec.CreatedAt.IsZero() {
+		rec.CreatedAt = now
+	}
+	if rec.UpdatedAt.IsZero() {
+		rec.UpdatedAt = now
+	}
+	if rec.Metadata == "" {
+		rec.Metadata = "{}"
+	}
+
+	_, err := s.db.ExecContext(ctx, `
+		INSERT INTO sessions (id, working_dir, git_branch, state, metadata, created_at, updated_at)
+		VALUES (?, ?, ?, ?, ?, ?, ?)
+		ON CONFLICT(id) DO UPDATE SET
+			working_dir = excluded.working_dir,
+			git_branch = excluded.git_branch,
+			state = excluded.state,
+			metadata = excluded.metadata,
+			updated_at = excluded.updated_at
+	`, rec.ID, rec.WorkingDir, rec.GitBranch, rec.State, rec.Metadata, rec.CreatedAt, rec.UpdatedAt)
+	return err
+}
+
+// GetSession retrieves a session by ID.
+func (s *Store) GetSession(ctx context.Context, id string) (*SessionRecord, error) {
+	row := s.db.QueryRowContext(ctx, `
+		SELECT id, working_dir, git_branch, state, metadata, created_at, updated_at
+		FROM sessions WHERE id = ?
+	`, id)
+
+	var rec SessionRecord
+	if err := row.Scan(&rec.ID, &rec.WorkingDir, &rec.GitBranch, &rec.State, &rec.Metadata, &rec.CreatedAt, &rec.UpdatedAt); err != nil {
+		return nil, err
+	}
+	return &rec, nil
+}
+
+// ListSessions returns sessions ordered by updated_at descending.
+func (s *Store) ListSessions(ctx context.Context) ([]SessionRecord, error) {
+	rows, err := s.db.QueryContext(ctx, `
+		SELECT id, working_dir, git_branch, state, metadata, created_at, updated_at
+		FROM sessions ORDER BY updated_at DESC
+	`)
+	if err != nil {
+		return nil, err
+	}
+	defer rows.Close()
+
+	var out []SessionRecord
+	for rows.Next() {
+		var rec SessionRecord
+		if err := rows.Scan(&rec.ID, &rec.WorkingDir, &rec.GitBranch, &rec.State, &rec.Metadata, &rec.CreatedAt, &rec.UpdatedAt); err != nil {
+			return nil, err
+		}
+		out = append(out, rec)
+	}
+	return out, rows.Err()
+}
+
+// AppendMessage inserts a message record.
+func (s *Store) AppendMessage(ctx context.Context, rec MessageRecord) error {
+	if rec.CreatedAt.IsZero() {
+		rec.CreatedAt = time.Now().UTC()
+	}
+	_, err := s.db.ExecContext(ctx, `
+		INSERT INTO messages (id, session_id, role, content, token_count, created_at)
+		VALUES (?, ?, ?, ?, ?, ?)
+	`, rec.ID, rec.SessionID, rec.Role, rec.Content, rec.TokenCount, rec.CreatedAt)
+	return err
+}
+
+// ListMessages returns all messages for a session in chronological order.
+func (s *Store) ListMessages(ctx context.Context, sessionID string) ([]MessageRecord, error) {
+	rows, err := s.db.QueryContext(ctx, `
+		SELECT id, session_id, role, content, token_count, created_at
+		FROM messages WHERE session_id = ? ORDER BY created_at ASC
+	`, sessionID)
+	if err != nil {
+		return nil, err
+	}
+	defer rows.Close()
+
+	var out []MessageRecord
+	for rows.Next() {
+		var rec MessageRecord
+		if err := rows.Scan(&rec.ID, &rec.SessionID, &rec.Role, &rec.Content, &rec.TokenCount, &rec.CreatedAt); err != nil {
+			return nil, err
+		}
+		out = append(out, rec)
+	}
+	return out, rows.Err()
+}
+
+// SaveToolCall records a tool call, spilling OutputText > 64KB to the artifact disk store.
+func (s *Store) SaveToolCall(ctx context.Context, rec ToolCallRecord) error {
+	if rec.CreatedAt.IsZero() {
+		rec.CreatedAt = time.Now().UTC()
+	}
+	if rec.OutputRef == "" && len(rec.OutputText) > ArtifactThresholdBytes {
+		inline, ref, err := s.artifacts.MaybeSpill(rec.SessionID, rec.OutputText)
+		if err != nil {
+			return err
+		}
+		rec.OutputText = inline
+		rec.OutputRef = ref
+	}
+
+	_, err := s.db.ExecContext(ctx, `
+		INSERT INTO tool_calls (id, session_id, message_id, tool_name, input_json, output_text, output_ref, status, exit_code, duration_ms, created_at)
+		VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?)
+	`, rec.ID, rec.SessionID, rec.MessageID, rec.ToolName, rec.InputJSON, rec.OutputText, rec.OutputRef, rec.Status, rec.ExitCode, rec.DurationMs, rec.CreatedAt)
+	return err
+}
+
+// SavePermission records a permission decision.
+func (s *Store) SavePermission(ctx context.Context, rec PermissionRecord) error {
+	if rec.CreatedAt.IsZero() {
+		rec.CreatedAt = time.Now().UTC()
+	}
+	_, err := s.db.ExecContext(ctx, `
+		INSERT INTO permissions (id, session_id, tool_name, command, decision, created_at)
+		VALUES (?, ?, ?, ?, ?, ?)
+	`, rec.ID, rec.SessionID, rec.ToolName, rec.Command, rec.Decision, rec.CreatedAt)
+	return err
+}
+
+// SaveCompaction records a compaction event.
+func (s *Store) SaveCompaction(ctx context.Context, rec CompactionRecord) error {
+	if rec.CreatedAt.IsZero() {
+		rec.CreatedAt = time.Now().UTC()
+	}
+	_, err := s.db.ExecContext(ctx, `
+		INSERT INTO compactions (id, session_id, summary, old_tokens, new_tokens, created_at)
+		VALUES (?, ?, ?, ?, ?, ?)
+	`, rec.ID, rec.SessionID, rec.Summary, rec.OldTokens, rec.NewTokens, rec.CreatedAt)
+	return err
+}
