@@ -626,10 +626,10 @@ The roadmap is strictly guided by the architectural invariants defined in `docs/
 
 #### Milestone 9.3: Bidirectional ACP (Agent Client Protocol) & A2A Integration
 
-- [ ] **Loki as an ACP Server (`loki acp`):**
+- [x] **Loki as an ACP Server (`loki acp`):**
   - Implement JSON-RPC 2.0 over `stdio` compliant with the open **Agent Client Protocol** (`initialize`, `session/new`, `session/load`, `session/prompt`, `session/cancel`, `session/update`, `session/request_permission`).
   - Bridges directly to `agentd` over local IPC so **Zed**, JetBrains IDEs, Emacs, and ACP-compatible editors connect natively while still sharing Loki's persistent sessions and MCP pool.
-- [ ] **Loki as an ACP & A2A Host (`internal/runtime/a2a`, `internal/runtime/acp`):**
+- [x] **Loki as an ACP & A2A Host (`internal/runtime/a2a`, `internal/runtime/acp`):**
   - Discover external agents via standard **A2A Agent Cards** (`/.well-known/agent.json`) and A2A JSON-RPC task/artifact streaming (supporting Google ADK, OpenAI Agents SDK A2A wrappers, CrewAI, AutoGen, and remote LangGraph `/a2a/{assistant_id}` endpoints).
   - Integrate external ACP/A2A runtimes with `internal/orchestrator` so a parent Loki planner can coordinate native Go subagents + LangGraph + A2A specialists behind unified workspace file reservations (`internal/orchestrator/reservations.go`).
 

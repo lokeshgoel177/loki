@@ -18,6 +18,7 @@ import (
 	"github.com/lokeshgoel177/loki/internal/config"
 	"github.com/lokeshgoel177/loki/internal/llm"
 	"github.com/lokeshgoel177/loki/internal/mcp"
+	"github.com/lokeshgoel177/loki/internal/runtime/acp"
 	"github.com/lokeshgoel177/loki/internal/service"
 	"github.com/lokeshgoel177/loki/internal/tui"
 )
@@ -310,6 +311,13 @@ func main() {
 			fmt.Print(patch)
 			return
 
+		case "acp":
+			if err := acp.ServeStdio(ctx, os.Stdin, os.Stdout, &daemonACPBackend{c: c}); err != nil && ctx.Err() == nil {
+				fmt.Fprintf(os.Stderr, "loki: acp error: %v\n", err)
+				os.Exit(1)
+			}
+			return
+
 		case "tui":
 			sid := strings.TrimSpace(*sessionID)
 			if sid == "" {
@@ -538,4 +546,59 @@ func handleMCPCLI(configPath string, args []string) {
 		fmt.Fprintln(os.Stderr, "Usage: loki mcp <list|add|remove>")
 		os.Exit(2)
 	}
+}
+
+type daemonACPBackend struct {
+	c *client.Client
+}
+
+func (b *daemonACPBackend) NewSession(ctx context.Context, cwd string) (string, error) {
+	if cwd == "" {
+		cwd, _ = os.Getwd()
+	}
+	return b.c.CreateSession(ctx, cwd, "")
+}
+
+func (b *daemonACPBackend) Prompt(ctx context.Context, sessionID, text string, emitUpdate func(string, any)) error {
+	if err := b.c.ResumeSession(ctx, sessionID); err != nil {
+		return err
+	}
+	if err := b.c.SendPrompt(ctx, sessionID, text); err != nil {
+		return err
+	}
+	for {
+		select {
+		case <-ctx.Done():
+			return ctx.Err()
+		case env, ok := <-b.c.Events():
+			if !ok {
+				return nil
+			}
+			var payload map[string]any
+			if len(env.Params) > 0 {
+				_ = json.Unmarshal(env.Params, &payload)
+			}
+			switch env.Method {
+			case "message.delta":
+				if d, ok := payload["delta"].(string); ok && d != "" {
+					emitUpdate("session/update", map[string]any{
+						"sessionId": sessionID,
+						"update": map[string]any{
+							"sessionUpdate": "agent_message_chunk",
+							"content":       map[string]string{"type": "text", "text": d},
+						},
+					})
+				}
+			case "session.finished":
+				return nil
+			case "session.failed":
+				msg, _ := payload["error"].(string)
+				return fmt.Errorf("%s", msg)
+			}
+		}
+	}
+}
+
+func (b *daemonACPBackend) Cancel(ctx context.Context, sessionID string) error {
+	return b.c.CancelSession(ctx, sessionID)
 }

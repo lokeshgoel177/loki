@@ -20,6 +20,7 @@ import (
 	"github.com/lokeshgoel177/loki/internal/lsp"
 	"github.com/lokeshgoel177/loki/internal/protocol"
 	agentrt "github.com/lokeshgoel177/loki/internal/runtime"
+	"github.com/lokeshgoel177/loki/internal/runtime/a2a"
 	"github.com/lokeshgoel177/loki/internal/runtime/langgraph"
 	"github.com/lokeshgoel177/loki/internal/session"
 	"github.com/lokeshgoel177/loki/internal/snapshot"
@@ -89,6 +90,9 @@ func NewServer(cfg *config.Config, broker *events.EventBroker, transport ipc.Tra
 		})
 		s.lgRuntime = lgRT
 		s.runtimes.Register(lgRT)
+	}
+	if a2aURL := strings.TrimSpace(os.Getenv("LOKI_A2A_URL")); a2aURL != "" {
+		s.runtimes.Register(a2a.NewRuntime(a2aURL, os.Getenv("LOKI_A2A_TOKEN"), nil))
 	}
 	s.promptHandler = s.runSessionPrompt
 	return s
