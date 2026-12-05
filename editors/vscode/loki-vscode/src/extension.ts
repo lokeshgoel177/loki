@@ -5,7 +5,8 @@ import { LOKI_DIFF_SCHEME, LokiDiffContentProvider, openProposedDiff } from './d
 import { collectEditorContext } from './contextProvider';
 
 export async function activate(context: vscode.ExtensionContext): Promise<void> {
-  const client = new IpcClient();
+  const wsRoot = vscode.workspace.workspaceFolders?.[0]?.uri.fsPath;
+  const client = new IpcClient(undefined, wsRoot ? `${wsRoot}/bin` : undefined);
   const sidebar = new LokiSidebarProvider(client);
   const diffProvider = new LokiDiffContentProvider();
 

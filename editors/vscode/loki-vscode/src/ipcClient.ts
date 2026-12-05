@@ -1,3 +1,5 @@
+import * as cp from 'child_process';
+import * as fs from 'fs';
 import * as net from 'net';
 import * as os from 'os';
 import * as path from 'path';
@@ -28,11 +30,55 @@ export class IpcClient extends EventEmitter {
   private nextId = 0;
   private pending = new Map<string, { resolve: (v: unknown) => void; reject: (e: Error) => void }>();
 
-  constructor(private readonly socketPath: string = defaultSocketPath()) {
+  constructor(
+    private readonly socketPath: string = defaultSocketPath(),
+    private readonly daemonBinDir?: string
+  ) {
     super();
   }
 
-  public connect(): Promise<void> {
+  public async connect(): Promise<void> {
+    if (this.socket) {
+      return;
+    }
+    try {
+      await this.dialOnce();
+    } catch (err) {
+      const code = (err as NodeJS.ErrnoException)?.code;
+      if (code === 'ENOENT' || code === 'ECONNREFUSED') {
+        this.spawnDaemon();
+        for (let i = 0; i < 15; i++) {
+          await new Promise((r) => setTimeout(r, 200));
+          try {
+            await this.dialOnce();
+            return;
+          } catch {
+            // keep polling until daemon binds IPC pipe
+          }
+        }
+      }
+      throw err;
+    }
+  }
+
+  private spawnDaemon(): void {
+    const exeName = process.platform === 'win32' ? 'agentd.exe' : 'agentd';
+    let cmd = exeName;
+    if (this.daemonBinDir) {
+      const candidate = path.join(this.daemonBinDir, exeName);
+      if (fs.existsSync(candidate)) {
+        cmd = candidate;
+      }
+    }
+    const child = cp.spawn(cmd, [], {
+      detached: true,
+      stdio: 'ignore',
+      windowsHide: true,
+    });
+    child.unref();
+  }
+
+  private dialOnce(): Promise<void> {
     if (this.socket) {
       return Promise.resolve();
     }
