@@ -12,6 +12,7 @@ import (
 
 	"github.com/lokeshgoel177/loki/internal/agent"
 	"github.com/lokeshgoel177/loki/internal/events"
+	"github.com/lokeshgoel177/loki/internal/skills"
 )
 
 func TestMultiEdit_AtomicRollbackOnSecondMismatch(t *testing.T) {
@@ -101,5 +102,15 @@ func TestWebFetch_WebSearch_Todo_Question_And_Formatter(t *testing.T) {
 	msg := fr.FormatFile(context.Background(), goFile)
 	if msg != "" && !strings.Contains(msg, "gofmt") {
 		t.Fatalf("unexpected formatter feedback: %q", msg)
+	}
+
+	// Verify LoadSkillTool progressive loading
+	skillDir := filepath.Join(dir, ".loki", "skills", "lint")
+	_ = os.MkdirAll(skillDir, 0o755)
+	_ = os.WriteFile(filepath.Join(skillDir, "SKILL.md"), []byte("---\nname: lint\ndescription: Run linters\n---\nExecute golangci-lint.\n"), 0o644)
+	sk := NewLoadSkillTool(skills.Discover(dir, dir, ""))
+	sOut, err := sk.Execute(context.Background(), json.RawMessage(`{"name":"lint"}`))
+	if err != nil || !strings.Contains(sOut, "Execute golangci-lint.") {
+		t.Fatalf("LoadSkillTool = %q err=%v", sOut, err)
 	}
 }

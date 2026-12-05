@@ -12,10 +12,12 @@ import (
 
 	"github.com/lokeshgoel177/loki/internal/agent"
 	"github.com/lokeshgoel177/loki/internal/auth"
+	"github.com/lokeshgoel177/loki/internal/commands"
 	lokictx "github.com/lokeshgoel177/loki/internal/context"
 	"github.com/lokeshgoel177/loki/internal/events"
 	"github.com/lokeshgoel177/loki/internal/llm"
 	"github.com/lokeshgoel177/loki/internal/session"
+	"github.com/lokeshgoel177/loki/internal/skills"
 	"github.com/lokeshgoel177/loki/internal/snapshot"
 	"github.com/lokeshgoel177/loki/internal/store"
 	"github.com/lokeshgoel177/loki/internal/tools"
@@ -344,6 +346,38 @@ func selectProvider(configDir string) (llm.Provider, string, error) {
 	return nil, "", nil
 }
 
+func expandPromptTemplate(ctx context.Context, prompt, workDir, configDir string, discoveredSkills []skills.Skill) string {
+	trimmed := strings.TrimSpace(prompt)
+	if !strings.HasPrefix(trimmed, "/") {
+		return prompt
+	}
+	parts := strings.SplitN(trimmed[1:], " ", 2)
+	cmdName := strings.TrimSpace(parts[0])
+	rawArgs := ""
+	if len(parts) > 1 {
+		rawArgs = strings.TrimSpace(parts[1])
+	}
+	if strings.HasPrefix(strings.ToLower(cmdName), "skill:") {
+		skillName := strings.TrimPrefix(cmdName, "skill:")
+		for _, sk := range discoveredSkills {
+			if strings.EqualFold(sk.Name, skillName) {
+				if body, err := skills.LoadFull(sk); err == nil {
+					if rawArgs != "" {
+						return body + "\n\nUser request:\n" + rawArgs
+					}
+					return body
+				}
+			}
+		}
+	}
+	for _, tpl := range commands.Discover(workDir, workDir, configDir) {
+		if strings.EqualFold(tpl.Name, cmdName) {
+			return commands.Render(ctx, tpl, rawArgs, workDir, true)
+		}
+	}
+	return prompt
+}
+
 func firstNonEmpty(vals ...string) string {
 	for _, v := range vals {
 		if v != "" {
@@ -386,8 +420,22 @@ func (s *Server) runSessionPrompt(sess *session.Session, prompt string) {
 		slog.Info("running session prompt", "session_id", sess.ID, "model", model, "working_dir", sess.WorkingDir)
 
 		agentsMD, _, _ := lokictx.LoadAgentsMD(sess.WorkingDir, sess.WorkingDir, s.cfg.ConfigDir)
+		discoveredSkills := skills.Discover(sess.WorkingDir, sess.WorkingDir, configDir)
+		if skillSummary := skills.FormatAvailablePrompt(discoveredSkills); skillSummary != "" {
+			if agentsMD != "" {
+				agentsMD += "\n\n"
+			}
+			agentsMD += skillSummary
+		}
+
+		// Expand /skill:<name> or Markdown slash command templates before entering the ReAct loop.
+		prompt = expandPromptTemplate(s.ctx, prompt, sess.WorkingDir, configDir, discoveredSkills)
+
 		todoStore := tools.NewTodoStore(sess.ID, s.broker)
 		reg := tools.NewExpandedRegistry(sess.WorkingDir, todoStore)
+		if len(discoveredSkills) > 0 {
+			reg.Register(tools.NewLoadSkillTool(discoveredSkills))
+		}
 		if s.cfg != nil {
 			formatter := tools.NewFormatterRunner(s.cfg.ConfigDir)
 			reg.AddPostWriteHook(func(ctx context.Context, filePath string) string {

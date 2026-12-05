@@ -564,11 +564,11 @@ The roadmap is strictly guided by the architectural invariants defined in `docs/
 
 #### Milestone 8.3: Progressive-Disclosure Skills (`SKILL.md`) & Slash Command Templates
 
-- [ ] Implement Agent Skills loader (`internal/skills`):
+- [x] Implement Agent Skills loader (`internal/skills`):
   - Full compatibility with the open **`SKILL.md` specification** (YAML frontmatter `name`, `description`, `allowed-tools`, `disable-model-invocation` + Markdown body + relative `scripts/`, `references/`, `assets/`).
   - Discovery paths: `~/.config/loki/skills/`, `~/.agents/skills/`, `~/.claude/skills/`, `<repo>/.loki/skills/`, `<repo>/.agents/skills/`.
   - **Prompt-Cache-Friendly Progressive Disclosure:** Only concise `<available_skills>` (`name`, `description`, `path`) metadata enters the static cached system prompt prefix. Full instructions load on demand when the agent invokes `LoadSkillTool` (or user types `/skill:<name>`).
-- [ ] Implement Markdown Prompt & Command Templates (`internal/commands`):
+- [x] Implement Markdown Prompt & Command Templates (`internal/commands`):
   - Discovery paths: `~/.config/loki/commands/*.md`, `<repo>/.loki/commands/*.md`, and `~/.pi/agent/prompts/*.md` compatibility.
   - Template expansion engine supporting `$ARGUMENTS`, positional parameters (`$1..$N`, `$@`), `@filepath` inline file/image inclusion, and `!<command>` dynamic shell context injection.
   - Configurable `agent`, `model`, and `subtask: true` frontmatter so custom commands can dispatch straight into isolated subagents.
