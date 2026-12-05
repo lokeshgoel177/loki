@@ -1,0 +1,59 @@
+{
+  "name": "loki-vscode",
+  "displayName": "Loki Agent",
+  "description": "VS Code extension connecting to Loki agentd over local IPC",
+  "version": "0.1.0",
+  "engines": {
+    "vscode": "^1.90.0"
+  },
+  "categories": [
+    "Other"
+  ],
+  "activationEvents": [
+    "onStartupFinished"
+  ],
+  "main": "./out/extension.js",
+  "contributes": {
+    "viewsContainers": {
+      "activitybar": [
+        {
+          "id": "loki-sidebar",
+          "title": "Loki",
+          "icon": "$(terminal)"
+        }
+      ]
+    },
+    "views": {
+      "loki-sidebar": [
+        {
+          "type": "webview",
+          "id": "loki.chatView",
+          "name": "Loki Agent"
+        }
+      ]
+    },
+    "commands": [
+      {
+        "command": "loki.quickMenu",
+        "title": "Loki: Quick Attach & Daemon Menu"
+      },
+      {
+        "command": "loki.sendContext",
+        "title": "Loki: Send Active Editor Context"
+      },
+      {
+        "command": "loki.openDiff",
+        "title": "Loki: Open Proposed Diff"
+      }
+    ]
+  },
+  "scripts": {
+    "compile": "tsc -p ./",
+    "watch": "tsc -watch -p ./"
+  },
+  "devDependencies": {
+    "@types/node": "^20.11.0",
+    "@types/vscode": "^1.90.0",
+    "typescript": "^5.4.0"
+  }
+}

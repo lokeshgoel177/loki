@@ -1,0 +1,115 @@
+import * as net from 'net';
+import * as os from 'os';
+import * as path from 'path';
+import { EventEmitter } from 'events';
+
+export interface MessageEnvelope {
+  jsonrpc: string;
+  id?: string;
+  method?: string;
+  params?: unknown;
+  result?: unknown;
+  error?: { code: number; message: string };
+  seq_id?: number;
+  session_id?: string;
+}
+
+export function defaultSocketPath(): string {
+  if (process.platform === 'win32') {
+    return '\\\\.\\pipe\\loki-agentd';
+  }
+  return path.join(os.homedir(), '.loki', 'agentd.sock');
+}
+
+export class IpcClient extends EventEmitter {
+  private socket: net.Socket | null = null;
+  private buffer: Buffer = Buffer.alloc(0);
+  private nextId = 0;
+  private pending = new Map<string, { resolve: (v: unknown) => void; reject: (e: Error) => void }>();
+
+  constructor(private readonly socketPath: string = defaultSocketPath()) {
+    super();
+  }
+
+  public connect(): Promise<void> {
+    if (this.socket) {
+      return Promise.resolve();
+    }
+    return new Promise((resolve, reject) => {
+      const sock = net.createConnection(this.socketPath);
+      sock.once('connect', () => {
+        this.socket = sock;
+        this.emit('connected');
+        resolve();
+      });
+      sock.once('error', (err) => {
+        if (!this.socket) {
+          reject(err);
+        }
+      });
+      sock.on('data', (chunk: Buffer) => this.onData(chunk));
+      sock.on('close', () => {
+        this.socket = null;
+        for (const [, p] of this.pending) {
+          p.reject(new Error('IPC connection closed'));
+        }
+        this.pending.clear();
+        this.emit('disconnected');
+      });
+    });
+  }
+
+  public call<T = unknown>(method: string, params?: unknown): Promise<T> {
+    if (!this.socket) {
+      return Promise.reject(new Error('Not connected to agentd'));
+    }
+    const id = `vscode-${++this.nextId}`;
+    const env: MessageEnvelope = {
+      jsonrpc: '2.0',
+      id,
+      method,
+      params,
+    };
+    const body = Buffer.from(JSON.stringify(env), 'utf8');
+    const header = Buffer.alloc(4);
+    header.writeUInt32BE(body.length, 0);
+
+    return new Promise<T>((resolve, reject) => {
+      this.pending.set(id, {
+        resolve: resolve as (v: unknown) => void,
+        reject,
+      });
+      this.socket!.write(Buffer.concat([header, body]));
+    });
+  }
+
+  public dispose(): void {
+    this.socket?.destroy();
+    this.socket = null;
+  }
+
+  private onData(chunk: Buffer): void {
+    this.buffer = Buffer.concat([this.buffer, chunk]);
+    while (this.buffer.length >= 4) {
+      const frameLen = this.buffer.readUInt32BE(0);
+      if (this.buffer.length < 4 + frameLen) {
+        return;
+      }
+      const payload = this.buffer.subarray(4, 4 + frameLen).toString('utf8');
+      this.buffer = this.buffer.subarray(4 + frameLen);
+
+      const env = JSON.parse(payload) as MessageEnvelope;
+      if (env.id && this.pending.has(env.id)) {
+        const entry = this.pending.get(env.id)!;
+        this.pending.delete(env.id);
+        if (env.error) {
+          entry.reject(new Error(env.error.message));
+        } else {
+          entry.resolve(env.result);
+        }
+      } else if (env.method) {
+        this.emit('event', env);
+      }
+    }
+  }
+}

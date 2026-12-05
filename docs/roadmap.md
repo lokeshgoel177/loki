@@ -323,7 +323,7 @@ The roadmap is strictly guided by the architectural invariants defined in `docs/
 
 #### Milestone 3.3: VS Code Extension (`loki-vscode`)
 
-- [ ] Create VS Code extension (TypeScript):
+- [x] Create VS Code extension (TypeScript):
   - Connects to `agentd` IPC socket.
   - Primary Sidebar Webview for agent chat, session list, and tool streaming.
   - Multi-file diff integration using VS Code's native diff editor.
