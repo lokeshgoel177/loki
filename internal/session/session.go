@@ -1,0 +1,166 @@
+package session
+
+import (
+	"context"
+	"crypto/rand"
+	"fmt"
+	"sync"
+	"time"
+
+	"github.com/lokeshgoel177/loki/internal/events"
+	"github.com/lokeshgoel177/loki/internal/protocol"
+)
+
+// State represents the execution state of an agent session.
+type State string
+
+const (
+	StateCreated            State = "created"
+	StateRunning            State = "running"
+	StateExecuting          State = "executing"
+	StateAwaitingPermission State = "awaiting_permission"
+	StateIdle               State = "idle"
+	StateTerminated         State = "terminated"
+)
+
+// Session represents an isolated, persistent agent execution context.
+type Session struct {
+	ID         string         `json:"id"`
+	WorkingDir string         `json:"working_dir"`
+	GitBranch  string         `json:"git_branch"`
+	State      State          `json:"state"`
+	TokenCount int            `json:"token_count"`
+	CreatedAt  time.Time      `json:"created_at"`
+	UpdatedAt  time.Time      `json:"updated_at"`
+	Metadata   map[string]any `json:"metadata"`
+
+	mu         sync.RWMutex
+	ctx        context.Context
+	cancel     context.CancelFunc
+	broker     *events.EventBroker
+	inbox      chan *protocol.MessageEnvelope
+	lastActive time.Time
+}
+
+// newUUID generates a standard RFC 4122 v4 UUID without external dependencies.
+func newUUID() string {
+	var buf [16]byte
+	_, _ = rand.Read(buf[:])
+	buf[6] = (buf[6] & 0x0f) | 0x40 // Version 4
+	buf[8] = (buf[8] & 0x3f) | 0x80 // Variant RFC 4122
+	return fmt.Sprintf("%08x-%04x-%04x-%04x-%012x", buf[0:4], buf[4:6], buf[6:8], buf[8:10], buf[10:16])
+}
+
+// NewSession creates an initialized Session in StateCreated.
+func NewSession(workingDir, gitBranch string, broker *events.EventBroker) *Session {
+	ctx, cancel := context.WithCancel(context.Background())
+	now := time.Now().UTC()
+	sess := &Session{
+		ID:         newUUID(),
+		WorkingDir: workingDir,
+		GitBranch:  gitBranch,
+		State:      StateCreated,
+		CreatedAt:  now,
+		UpdatedAt:  now,
+		Metadata:   make(map[string]any),
+		ctx:        ctx,
+		cancel:     cancel,
+		broker:     broker,
+		inbox:      make(chan *protocol.MessageEnvelope, 64),
+		lastActive: now,
+	}
+
+	if broker != nil {
+		broker.InitSessionBuffer(sess.ID, 100)
+	}
+
+	return sess
+}
+
+// Context returns the session's cancellation context.
+func (s *Session) Context() context.Context {
+	return s.ctx
+}
+
+// Transition validates and updates the session's state, emitting an event to the broker.
+func (s *Session) Transition(next State) error {
+	s.mu.Lock()
+	defer s.mu.Unlock()
+
+	valid := false
+	switch s.State {
+	case StateCreated:
+		valid = (next == StateRunning || next == StateTerminated)
+	case StateRunning:
+		valid = (next == StateExecuting || next == StateAwaitingPermission || next == StateIdle || next == StateTerminated)
+	case StateExecuting:
+		valid = (next == StateRunning || next == StateAwaitingPermission || next == StateIdle || next == StateTerminated)
+	case StateAwaitingPermission:
+		valid = (next == StateRunning || next == StateExecuting || next == StateIdle || next == StateTerminated)
+	case StateIdle:
+		valid = (next == StateRunning || next == StateTerminated)
+	case StateTerminated:
+		valid = false
+	}
+
+	if !valid {
+		return fmt.Errorf("session: invalid transition from %s to %s", s.State, next)
+	}
+
+	prev := s.State
+	s.State = next
+	s.UpdatedAt = time.Now().UTC()
+	s.lastActive = s.UpdatedAt
+
+	if s.broker != nil {
+		topic := fmt.Sprintf("session.%s.state_changed", s.ID)
+		_, _ = s.broker.Publish(topic, s.ID, map[string]any{
+			"session_id": s.ID,
+			"old_state":  prev,
+			"new_state":  next,
+		})
+	}
+
+	return nil
+}
+
+// Cancel signals the context to cancel all in-flight requests and tools.
+func (s *Session) Cancel() {
+	s.cancel()
+}
+
+// GetState safely returns the current state.
+func (s *Session) GetState() State {
+	s.mu.RLock()
+	defer s.mu.RUnlock()
+	return s.State
+}
+
+// Inbox returns the read-only inbox channel for the session execution loop.
+func (s *Session) Inbox() <-chan *protocol.MessageEnvelope {
+	return s.inbox
+}
+
+// Post queues an incoming client message into the session inbox.
+func (s *Session) Post(msg *protocol.MessageEnvelope) error {
+	s.mu.RLock()
+	defer s.mu.RUnlock()
+
+	if s.State == StateTerminated {
+		return fmt.Errorf("session: cannot post message to terminated session")
+	}
+
+	select {
+	case s.inbox <- msg:
+		return nil
+	default:
+		return fmt.Errorf("session: inbox is full")
+	}
+}
+
+// LastActive returns the timestamp when the session was last active.
+func (s *Session) LastActive() time.Time {
+	s.mu.RLock()
+	defer s.mu.RUnlock()
+	return s.lastActive
+}

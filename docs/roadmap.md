@@ -159,11 +159,11 @@ The roadmap is strictly guided by the architectural invariants defined in `docs/
 
 #### Milestone 1.3: Session Engine & ReAct Agent Loop
 
-- [ ] Implement session state machine (`internal/session`):
+- [x] Implement session state machine (`internal/session`):
   - States: `Idle`, `Running`, `Executing`, `AwaitingPermission`, `Terminated`.
   - Dedicated goroutine per active session. Idle sessions consume zero CPU.
   - Context cancellation (`context.WithCancel`) tied to stop/abort requests.
-- [ ] Implement ReAct execution loop (`internal/agent`):
+- [x] Implement ReAct execution loop (`internal/agent`):
   - Ingests user prompt -> updates context -> calls LLM streaming API.
   - Dispatches `tool_use` blocks to tool executor.
   - Streams `message.delta` and `tool.output` events in real-time.

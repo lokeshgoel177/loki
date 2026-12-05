@@ -1,0 +1,193 @@
+package agent
+
+import (
+	"context"
+	"fmt"
+	"sync"
+
+	"github.com/lokeshgoel177/loki/internal/events"
+	"github.com/lokeshgoel177/loki/internal/session"
+)
+
+// Engine orchestrates the multi-turn ReAct reasoning and acting loop.
+type Engine struct {
+	provider LLMProvider
+	executor ToolExecutor
+	broker   *events.EventBroker
+	tools    []ToolDefinition
+}
+
+// NewEngine constructs an Engine instance.
+func NewEngine(provider LLMProvider, executor ToolExecutor, broker *events.EventBroker, tools []ToolDefinition) *Engine {
+	return &Engine{
+		provider: provider,
+		executor: executor,
+		broker:   broker,
+		tools:    tools,
+	}
+}
+
+// RunTurn executes a complete turn: ingests user prompt, runs the ReAct cycle, and terminates on "end_turn".
+func (e *Engine) RunTurn(ctx context.Context, sess *session.Session, history []ChatMessage, userPrompt string) ([]ChatMessage, error) {
+	if err := sess.Transition(session.StateRunning); err != nil {
+		return history, err
+	}
+	defer func() {
+		_ = sess.Transition(session.StateIdle)
+	}()
+
+	// 1. Append the new user prompt as a user message
+	userMsg := ChatMessage{
+		Role: RoleUser,
+		Content: []ContentBlock{
+			{Type: BlockTypeText, Text: userPrompt},
+		},
+	}
+	history = append(history, userMsg)
+
+	// 2. ReAct reasoning cycle
+	for {
+		select {
+		case <-ctx.Done():
+			return history, ctx.Err()
+		default:
+		}
+
+		// Stream LLM response
+		chunkChan, err := e.provider.StreamChat(ctx, history, e.tools)
+		if err != nil {
+			return history, fmt.Errorf("llm stream error: %w", err)
+		}
+
+		var fullAssistantText string
+		var toolCalls []ToolUseCall
+		var stopReason string
+
+		for chunk := range chunkChan {
+			if chunk.Error != nil {
+				return history, chunk.Error
+			}
+
+			if chunk.DeltaText != "" {
+				fullAssistantText += chunk.DeltaText
+				if e.broker != nil {
+					topic := fmt.Sprintf("session.%s.message.delta", sess.ID)
+					_, _ = e.broker.Publish(topic, sess.ID, map[string]any{
+						"session_id": sess.ID,
+						"delta":      chunk.DeltaText,
+					})
+				}
+			}
+
+			if chunk.ToolCall != nil {
+				toolCalls = append(toolCalls, *chunk.ToolCall)
+			}
+
+			if chunk.StopReason != "" {
+				stopReason = chunk.StopReason
+			}
+		}
+
+		// Assemble assistant message
+		var assistantBlocks []ContentBlock
+		if fullAssistantText != "" {
+			assistantBlocks = append(assistantBlocks, ContentBlock{
+				Type: BlockTypeText,
+				Text: fullAssistantText,
+			})
+		}
+		for _, tc := range toolCalls {
+			assistantBlocks = append(assistantBlocks, ContentBlock{
+				Type:  BlockTypeToolUse,
+				ID:    tc.ID,
+				Name:  tc.Name,
+				Input: tc.InputJSON,
+			})
+		}
+
+		history = append(history, ChatMessage{
+			Role:    RoleAssistant,
+			Content: assistantBlocks,
+		})
+
+		// Check stopping conditions
+		if stopReason == "end_turn" || len(toolCalls) == 0 {
+			if e.broker != nil {
+				topic := fmt.Sprintf("session.%s.message.completed", sess.ID)
+				_, _ = e.broker.Publish(topic, sess.ID, map[string]any{
+					"session_id": sess.ID,
+					"content":    fullAssistantText,
+				})
+			}
+			break
+		}
+
+		// 3. Execute tools (Act & Observe)
+		if err := sess.Transition(session.StateExecuting); err != nil {
+			return history, err
+		}
+
+		toolResults := e.executeToolCalls(ctx, sess.ID, toolCalls)
+
+		if err := sess.Transition(session.StateRunning); err != nil {
+			return history, err
+		}
+
+		// Append tool results enforcing Atomic Pair Retention
+		var resultBlocks []ContentBlock
+		for _, res := range toolResults {
+			resultBlocks = append(resultBlocks, ContentBlock{
+				Type:      BlockTypeToolResult,
+				ToolUseID: res.ToolUseID,
+				Content:   res.Content,
+				IsError:   res.IsError,
+			})
+		}
+
+		history = append(history, ChatMessage{
+			Role:    RoleUser,
+			Content: resultBlocks,
+		})
+	}
+
+	return history, nil
+}
+
+// executeToolCalls runs independent tool calls concurrently and emits lifecycle events.
+func (e *Engine) executeToolCalls(ctx context.Context, sessionID string, calls []ToolUseCall) []ToolResult {
+	results := make([]ToolResult, len(calls))
+	var wg sync.WaitGroup
+
+	for i, call := range calls {
+		wg.Add(1)
+		go func(idx int, c ToolUseCall) {
+			defer wg.Done()
+
+			if e.broker != nil {
+				startTopic := fmt.Sprintf("session.%s.tool.started", sessionID)
+				_, _ = e.broker.Publish(startTopic, sessionID, map[string]any{
+					"session_id": sessionID,
+					"tool_id":    c.ID,
+					"tool_name":  c.Name,
+				})
+			}
+
+			// Execute tool via executor
+			res := e.executor.Execute(ctx, c)
+			results[idx] = res
+
+			if e.broker != nil {
+				completeTopic := fmt.Sprintf("session.%s.tool.completed", sessionID)
+				_, _ = e.broker.Publish(completeTopic, sessionID, map[string]any{
+					"session_id": sessionID,
+					"tool_id":    c.ID,
+					"tool_name":  c.Name,
+					"is_error":   res.IsError,
+				})
+			}
+		}(i, call)
+	}
+
+	wg.Wait()
+	return results
+}
