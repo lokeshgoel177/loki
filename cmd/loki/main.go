@@ -27,6 +27,7 @@ func main() {
 	sessionID := flag.String("session", "", "Resume an existing session by ID")
 	focus := flag.String("focus", "", "Focus area for compact command")
 	daysFlag := flag.Int("days", 30, "Lookback window in days for stats command (0 = all time)")
+	attachFile := flag.String("f", "", "Attach an image or PDF file to the prompt")
 	flag.Parse()
 
 	args := flag.Args()
@@ -212,6 +213,12 @@ func main() {
 	}
 
 	prompt := strings.TrimSpace(strings.Join(args, " "))
+	if *attachFile != "" && prompt != "" {
+		absFile, err := filepath.Abs(*attachFile)
+		if err == nil {
+			prompt = "@" + absFile + " " + prompt
+		}
+	}
 	activeSession := strings.TrimSpace(*sessionID)
 	if activeSession != "" && !*newSession {
 		if err := c.ResumeSession(ctx, activeSession); err != nil {

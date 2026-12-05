@@ -41,14 +41,17 @@ func (b *providerBridge) StreamChat(ctx context.Context, messages []agent.ChatMe
 		blocks := make([]llm.ContentBlock, len(m.Content))
 		for j, blk := range m.Content {
 			blocks[j] = llm.ContentBlock{
-				Type:      string(blk.Type),
-				Text:      blk.Text,
-				ID:        blk.ID,
-				Name:      blk.Name,
-				Input:     blk.Input,
-				ToolUseID: blk.ToolUseID,
-				Content:   blk.Content,
-				IsError:   blk.IsError,
+				Type:       string(blk.Type),
+				Text:       blk.Text,
+				MediaType:  blk.MediaType,
+				DataBase64: blk.DataBase64,
+				Filename:   blk.Filename,
+				ID:         blk.ID,
+				Name:       blk.Name,
+				Input:      blk.Input,
+				ToolUseID:  blk.ToolUseID,
+				Content:    blk.Content,
+				IsError:    blk.IsError,
 			}
 		}
 		llmMsgs[i] = llm.Message{

@@ -2,15 +2,20 @@ package tui
 
 import (
 	"context"
+	"encoding/base64"
 	"encoding/json"
 	"fmt"
+	"os"
+	"path/filepath"
 	"strings"
+	"time"
 
 	"github.com/charmbracelet/bubbles/textinput"
 	"github.com/charmbracelet/bubbles/viewport"
 	tea "github.com/charmbracelet/bubbletea"
 	"github.com/charmbracelet/lipgloss"
 	"github.com/lokeshgoel177/loki/internal/client"
+	"github.com/lokeshgoel177/loki/internal/media"
 	"github.com/lokeshgoel177/loki/internal/protocol"
 )
 
@@ -192,6 +197,25 @@ func (m Model) Update(msg tea.Msg) (tea.Model, tea.Cmd) {
 		case "ctrl+p":
 			m.showPalette = true
 			m.paletteIdx = 0
+			return m, nil
+		case "ctrl+v":
+			att, err := media.ReadClipboardImage(context.Background())
+			if err == nil && att != nil {
+				raw, derr := base64.StdEncoding.DecodeString(att.DataBase64)
+				if derr == nil {
+					p := filepath.Join(os.TempDir(), fmt.Sprintf("loki-clip-%d.png", time.Now().UnixNano()))
+					if os.WriteFile(p, raw, 0o600) == nil {
+						cur := m.input.Value()
+						if cur != "" && !strings.HasSuffix(cur, " ") {
+							cur += " "
+						}
+						m.input.SetValue(cur + "@" + p + " ")
+						m.AppendChatLine("[system] attached clipboard image: " + p)
+						return m, nil
+					}
+				}
+			}
+			m.AppendChatLine("[system] no image in clipboard")
 			return m, nil
 		case "shift+tab":
 			levels := []string{"off", "low", "medium", "high"}

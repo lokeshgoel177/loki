@@ -485,10 +485,10 @@ The roadmap is strictly guided by the architectural invariants defined in `docs/
 
 #### Milestone 6.3: Multimodal Attachments & Clipboard Pipeline
 
-- [ ] Extend `llm.ContentBlock`, `agent.ContentBlock`, and SQLite message blobs to support typed binary attachments (`image/png`, `image/jpeg`, `image/webp`, `image/gif`, `application/pdf`):
+- [x] Extend `llm.ContentBlock`, `agent.ContentBlock`, and SQLite message blobs to support typed binary attachments (`image/png`, `image/jpeg`, `image/webp`, `image/gif`, `application/pdf`):
   - Automatically encode base64 inline blocks for Anthropic, Gemini (`inlineData`), and OpenAI (`input_image`), and reject cleanly with actionable warnings if the active model lacks vision support.
   - Externalize large attachment payloads (>64KB) via `internal/store/artifacts.go` so daemon RAM stays flat.
-- [ ] Multi-surface image & file ingestion:
+- [x] Multi-surface image & file ingestion:
   - CLI positional/flag attachments (`loki -f screenshot.png "fix this layout"`).
   - Prompt `@path/to/image.png` parser across CLI, TUI, Web, and IDE extensions.
   - Transient system clipboard reader in CLI/TUI (`Ctrl+V` / paste event spawns ephemeral OS helper or native clipboard call to capture PNG bytes/file paths and exits immediately).

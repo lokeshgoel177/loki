@@ -18,20 +18,25 @@ type ContentBlockType string
 
 const (
 	BlockTypeText       ContentBlockType = "text"
+	BlockTypeImage      ContentBlockType = "image"
+	BlockTypeDocument   ContentBlockType = "document"
 	BlockTypeToolUse    ContentBlockType = "tool_use"
 	BlockTypeToolResult ContentBlockType = "tool_result"
 )
 
-// ContentBlock represents a typed piece of content (text, tool request, or tool output).
+// ContentBlock represents a typed piece of content (text, multimodal media, tool request, or tool output).
 type ContentBlock struct {
-	Type      ContentBlockType `json:"type"`
-	Text      string           `json:"text,omitempty"`
-	ID        string           `json:"id,omitempty"`          // tool_use block ID
-	Name      string           `json:"name,omitempty"`        // tool name
-	Input     json.RawMessage  `json:"input,omitempty"`       // tool arguments
-	ToolUseID string           `json:"tool_use_id,omitempty"` // references tool_use block ID
-	Content   string           `json:"content,omitempty"`     // tool output string
-	IsError   bool             `json:"is_error,omitempty"`    // marks tool execution failure
+	Type       ContentBlockType `json:"type"`
+	Text       string           `json:"text,omitempty"`
+	MediaType  string           `json:"media_type,omitempty"`
+	DataBase64 string           `json:"data_base64,omitempty"`
+	Filename   string           `json:"filename,omitempty"`
+	ID         string           `json:"id,omitempty"`          // tool_use block ID
+	Name       string           `json:"name,omitempty"`        // tool name
+	Input      json.RawMessage  `json:"input,omitempty"`       // tool arguments
+	ToolUseID  string           `json:"tool_use_id,omitempty"` // references tool_use block ID
+	Content    string           `json:"content,omitempty"`     // tool output string
+	IsError    bool             `json:"is_error,omitempty"`    // marks tool execution failure
 }
 
 // ChatMessage represents a single turn in the conversation.

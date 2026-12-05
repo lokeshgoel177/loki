@@ -355,8 +355,9 @@ func (p *OpenAICompatibleProvider) buildChatPayload(model string, req ChatReques
 			continue
 		}
 
-		// User message may carry plain text blocks and/or tool_result blocks.
+		// User message may carry plain text blocks, multimodal blocks, and/or tool_result blocks.
 		var userText strings.Builder
+		var userParts []map[string]any
 		for _, blk := range m.Content {
 			switch blk.Type {
 			case "text":
@@ -365,6 +366,16 @@ func (p *OpenAICompatibleProvider) buildChatPayload(model string, req ChatReques
 						userText.WriteString("\n")
 					}
 					userText.WriteString(blk.Text)
+					userParts = append(userParts, map[string]any{"type": "text", "text": blk.Text})
+				}
+			case "image", "document":
+				if blk.DataBase64 != "" {
+					userParts = append(userParts, map[string]any{
+						"type": "image_url",
+						"image_url": map[string]string{
+							"url": "data:" + blk.MediaType + ";base64," + blk.DataBase64,
+						},
+					})
 				}
 			case "tool_result":
 				msgs = append(msgs, oaiMessage{
@@ -374,7 +385,9 @@ func (p *OpenAICompatibleProvider) buildChatPayload(model string, req ChatReques
 				})
 			}
 		}
-		if userText.Len() > 0 {
+		if len(userParts) > 1 || (len(userParts) == 1 && userParts[0]["type"] != "text") {
+			msgs = append(msgs, oaiMessage{Role: "user", Content: userParts})
+		} else if userText.Len() > 0 {
 			msgs = append(msgs, oaiMessage{Role: "user", Content: userText.String()})
 		}
 	}
@@ -426,6 +439,16 @@ func (p *OpenAICompatibleProvider) buildResponsesPayload(model string, req ChatR
 					input = append(input, map[string]any{
 						"role":    string(m.Role),
 						"content": blk.Text,
+					})
+				}
+			case "image", "document":
+				if blk.DataBase64 != "" {
+					input = append(input, map[string]any{
+						"role": string(m.Role),
+						"content": []map[string]any{{
+							"type":      "input_image",
+							"image_url": "data:" + blk.MediaType + ";base64," + blk.DataBase64,
+						}},
 					})
 				}
 			case "tool_use":

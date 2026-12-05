@@ -97,12 +97,35 @@ type anthropicThinking struct {
 	BudgetTokens int    `json:"budget_tokens"`
 }
 
+type anthropicSource struct {
+	Type      string `json:"type"`
+	MediaType string `json:"media_type"`
+	Data      string `json:"data"`
+}
+
+type anthropicBlock struct {
+	Type      string           `json:"type"`
+	Text      string           `json:"text,omitempty"`
+	Source    *anthropicSource `json:"source,omitempty"`
+	ID        string           `json:"id,omitempty"`
+	Name      string           `json:"name,omitempty"`
+	Input     json.RawMessage  `json:"input,omitempty"`
+	ToolUseID string           `json:"tool_use_id,omitempty"`
+	Content   string           `json:"content,omitempty"`
+	IsError   bool             `json:"is_error,omitempty"`
+}
+
+type anthropicMessage struct {
+	Role    Role             `json:"role"`
+	Content []anthropicBlock `json:"content"`
+}
+
 type anthropicRequest struct {
 	Model     string                 `json:"model"`
 	MaxTokens int                    `json:"max_tokens"`
 	System    []anthropicSystemBlock `json:"system,omitempty"`
 	Tools     []anthropicTool        `json:"tools,omitempty"`
-	Messages  []Message              `json:"messages"`
+	Messages  []anthropicMessage     `json:"messages"`
 	Thinking  *anthropicThinking     `json:"thinking,omitempty"`
 	Stream    bool                   `json:"stream"`
 }
@@ -167,12 +190,45 @@ func (p *AnthropicProvider) buildPayload(req ChatRequest) ([]byte, error) {
 		tools[len(tools)-1].CacheControl = &cacheControl{Type: "ephemeral"}
 	}
 
+	anthMsgs := make([]anthropicMessage, len(req.Messages))
+	for i, m := range req.Messages {
+		blks := make([]anthropicBlock, 0, len(m.Content))
+		for _, c := range m.Content {
+			if (c.Type == "image" || c.Type == "document") && c.DataBase64 != "" {
+				kind := "image"
+				if c.MediaType == "application/pdf" || c.Type == "document" {
+					kind = "document"
+				}
+				blks = append(blks, anthropicBlock{
+					Type: kind,
+					Source: &anthropicSource{
+						Type:      "base64",
+						MediaType: c.MediaType,
+						Data:      c.DataBase64,
+					},
+				})
+				continue
+			}
+			blks = append(blks, anthropicBlock{
+				Type:      c.Type,
+				Text:      c.Text,
+				ID:        c.ID,
+				Name:      c.Name,
+				Input:     c.Input,
+				ToolUseID: c.ToolUseID,
+				Content:   c.Content,
+				IsError:   c.IsError,
+			})
+		}
+		anthMsgs[i] = anthropicMessage{Role: m.Role, Content: blks}
+	}
+
 	body := anthropicRequest{
 		Model:     req.Model,
 		MaxTokens: maxTokens,
 		System:    sysBlocks,
 		Tools:     tools,
-		Messages:  req.Messages,
+		Messages:  anthMsgs,
 		Stream:    true,
 	}
 	if budget := req.ThinkingLevel.BudgetTokens(); budget > 0 {

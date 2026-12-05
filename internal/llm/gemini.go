@@ -71,8 +71,14 @@ func NewGeminiProvider(cfg GeminiConfig) (*GeminiProvider, error) {
 	}, nil
 }
 
+type geminiInlineData struct {
+	MimeType string `json:"mimeType"`
+	Data     string `json:"data"`
+}
+
 type geminiPart struct {
 	Text             string                  `json:"text,omitempty"`
+	InlineData       *geminiInlineData       `json:"inlineData,omitempty"`
 	FunctionCall     *geminiFunctionCall     `json:"functionCall,omitempty"`
 	FunctionResponse *geminiFunctionResponse `json:"functionResponse,omitempty"`
 }
@@ -170,6 +176,15 @@ func (p *GeminiProvider) buildPayload(req ChatRequest) ([]byte, error) {
 			case "text":
 				if blk.Text != "" {
 					parts = append(parts, geminiPart{Text: blk.Text})
+				}
+			case "image", "document":
+				if blk.DataBase64 != "" {
+					parts = append(parts, geminiPart{
+						InlineData: &geminiInlineData{
+							MimeType: blk.MediaType,
+							Data:     blk.DataBase64,
+						},
+					})
 				}
 			case "tool_use":
 				toolNames[blk.ID] = blk.Name

@@ -6,6 +6,7 @@ import (
 	"sync"
 
 	"github.com/lokeshgoel177/loki/internal/events"
+	"github.com/lokeshgoel177/loki/internal/media"
 	"github.com/lokeshgoel177/loki/internal/session"
 )
 
@@ -36,12 +37,23 @@ func (e *Engine) RunTurn(ctx context.Context, sess *session.Session, history []C
 		_ = sess.Transition(session.StateIdle)
 	}()
 
-	// 1. Append the new user prompt as a user message
+	// 1. Append the new user prompt (plus any @image/@pdf mentions) as a user message
+	userContent := []ContentBlock{{Type: BlockTypeText, Text: userPrompt}}
+	for _, att := range media.ExtractMentionAttachments(userPrompt, sess.WorkingDir) {
+		kind := BlockTypeImage
+		if att.MediaType == "application/pdf" {
+			kind = BlockTypeDocument
+		}
+		userContent = append(userContent, ContentBlock{
+			Type:       kind,
+			MediaType:  att.MediaType,
+			DataBase64: att.DataBase64,
+			Filename:   att.Filename,
+		})
+	}
 	userMsg := ChatMessage{
-		Role: RoleUser,
-		Content: []ContentBlock{
-			{Type: BlockTypeText, Text: userPrompt},
-		},
+		Role:    RoleUser,
+		Content: userContent,
 	}
 	history = append(history, userMsg)
 
