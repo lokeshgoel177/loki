@@ -593,7 +593,7 @@ The roadmap is strictly guided by the architectural invariants defined in `docs/
 
 #### Milestone 9.1: Polymorphic `AgentRuntime` Abstraction (`internal/runtime`)
 
-- [ ] Decouple `internal/session` from directly owning only `internal/agent.Engine` by introducing a clean driver interface:
+- [x] Decouple `internal/session` from directly owning only `internal/agent.Engine` by introducing a clean driver interface:
   ```go
   type AgentRuntime interface {
       ID() string
@@ -604,8 +604,8 @@ The roadmap is strictly guided by the architectural invariants defined in `docs/
       InspectState(ctx context.Context, threadID string) (*RuntimeSnapshot, error)
   }
   ```
-- [ ] Wrap Loki's existing Go ReAct loop as `NativeReActRuntime` (the zero-overhead default).
-- [ ] Normalize all runtime backends into Loki's existing `internal/events.Broker`, SQLite `store`, and TUI/VS Code/Neovim/Web viewports—so a **LangGraph**, **OpenAI Agents SDK**, **Google ADK**, or **CrewAI** agent streams tokens, node graphs, tool calls, diffs, and approval modals identically in every Loki UI.
+- [x] Wrap Loki's existing Go ReAct loop as `NativeReActRuntime` (the zero-overhead default).
+- [x] Normalize all runtime backends into Loki's existing `internal/events.Broker`, SQLite `store`, and TUI/VS Code/Neovim/Web viewports—so a **LangGraph**, **OpenAI Agents SDK**, **Google ADK**, or **CrewAI** agent streams tokens, node graphs, tool calls, diffs, and approval modals identically in every Loki UI.
 
 #### Milestone 9.2: First-Class Native LangGraph Support (`internal/runtime/langgraph`)
 

@@ -19,6 +19,7 @@ import (
 	"github.com/lokeshgoel177/loki/internal/ipc"
 	"github.com/lokeshgoel177/loki/internal/lsp"
 	"github.com/lokeshgoel177/loki/internal/protocol"
+	agentrt "github.com/lokeshgoel177/loki/internal/runtime"
 	"github.com/lokeshgoel177/loki/internal/session"
 	"github.com/lokeshgoel177/loki/internal/snapshot"
 	"github.com/lokeshgoel177/loki/internal/store"
@@ -33,6 +34,7 @@ type Server struct {
 	clients       *ClientRegistry
 	store         *store.Store
 	lspMgr        *lsp.Manager
+	runtimes      *agentrt.Registry
 	listener      net.Listener
 	startedAt     time.Time
 	promptHandler func(*session.Session, string)
@@ -68,6 +70,7 @@ func NewServer(cfg *config.Config, broker *events.EventBroker, transport ipc.Tra
 		sessions:  session.NewManager(broker),
 		clients:   NewClientRegistry(),
 		lspMgr:    lsp.NewManager(lspCfgPath, 15*time.Minute),
+		runtimes:  agentrt.NewRegistry(),
 		ctx:       ctx,
 		cancel:    cancel,
 		conns:     make(map[net.Conn]struct{}),
@@ -588,6 +591,60 @@ func (s *Server) dispatchEnvelope(fc *protocol.FramedConn, env *protocol.Message
 		}
 		sess.SetMetadata("primary_mode", mode)
 		return writeResult(map[string]string{"status": "ok", "mode": mode})
+
+	case "session.resume_interrupt":
+		var params struct {
+			SessionID   string `json:"session_id"`
+			RuntimeID   string `json:"runtime_id"`
+			ThreadID    string `json:"thread_id"`
+			InterruptID string `json:"interrupt_id"`
+			Payload     any    `json:"payload"`
+		}
+		if err := json.Unmarshal(env.Params, &params); err != nil || params.SessionID == "" {
+			return writeErr(protocol.ErrCodeInvalidParams, "session_id is required")
+		}
+		rtID := params.RuntimeID
+		if rtID == "" {
+			if sess, ok := s.sessions.Get(params.SessionID); ok {
+				if v, ok := sess.GetMetadata("runtime"); ok {
+					rtID, _ = v.(string)
+				}
+			}
+		}
+		rt, ok := s.runtimes.Get(rtID)
+		if !ok {
+			return writeErr(protocol.ErrCodeInvalidParams, "runtime not found: "+rtID)
+		}
+		threadID := params.ThreadID
+		if threadID == "" {
+			threadID = params.SessionID
+		}
+		s.wg.Add(1)
+		go func() {
+			defer s.wg.Done()
+			ch, err := rt.ResumeInterrupt(s.ctx, threadID, params.InterruptID, params.Payload)
+			if err != nil {
+				_, _ = s.broker.Publish(fmt.Sprintf("session.%s.session.failed", params.SessionID), params.SessionID, map[string]any{
+					"session_id": params.SessionID,
+					"error":      err.Error(),
+				})
+				return
+			}
+			_, intr, runErr := agentrt.BridgeEventsToBroker(s.broker, params.SessionID, ch)
+			if runErr != nil {
+				_, _ = s.broker.Publish(fmt.Sprintf("session.%s.session.failed", params.SessionID), params.SessionID, map[string]any{
+					"session_id": params.SessionID,
+					"error":      runErr.Error(),
+				})
+				return
+			}
+			if intr == nil {
+				_, _ = s.broker.Publish(fmt.Sprintf("session.%s.session.finished", params.SessionID), params.SessionID, map[string]any{
+					"session_id": params.SessionID,
+				})
+			}
+		}()
+		return writeResult(map[string]string{"status": "resuming"})
 
 	case "agent.list":
 		var params struct {

@@ -17,6 +17,7 @@ import (
 	lokictx "github.com/lokeshgoel177/loki/internal/context"
 	"github.com/lokeshgoel177/loki/internal/events"
 	"github.com/lokeshgoel177/loki/internal/llm"
+	"github.com/lokeshgoel177/loki/internal/runtime"
 	"github.com/lokeshgoel177/loki/internal/session"
 	"github.com/lokeshgoel177/loki/internal/skills"
 	"github.com/lokeshgoel177/loki/internal/snapshot"
@@ -403,6 +404,61 @@ func (s *Server) runSessionPrompt(sess *session.Session, prompt string) {
 		if s.cfg != nil {
 			configDir = s.cfg.ConfigDir
 		}
+
+		primaryMode := agents.ModeBuild
+		if rawMode, ok := sess.GetMetadata("primary_mode"); ok {
+			if ms, ok := rawMode.(string); ok && ms == string(agents.ModePlan) {
+				primaryMode = agents.ModePlan
+			}
+		}
+		profiles := agents.Discover(sess.WorkingDir, sess.WorkingDir, configDir)
+		activeProfile := profiles[string(primaryMode)]
+		if matched, stripped, ok := agents.ResolveMention(prompt, profiles); ok {
+			activeProfile = matched
+			prompt = stripped
+		}
+
+		// Dispatch external/graph runtime cleanly if selected by profile or session metadata.
+		extRuntimeID := activeProfile.Runtime
+		if extRuntimeID == "" {
+			if v, ok := sess.GetMetadata("runtime"); ok {
+				extRuntimeID, _ = v.(string)
+			}
+		}
+		if extRuntimeID != "" && extRuntimeID != "native" && s.runtimes != nil {
+			if extRT, ok := s.runtimes.Get(extRuntimeID); ok {
+				sess.SetMetadata("runtime", extRuntimeID)
+				evCh, err := extRT.StartRun(sess.Context(), runtime.RunRequest{
+					SessionID:   sess.ID,
+					ThreadID:    sess.ID,
+					AssistantID: activeProfile.Name,
+					WorkingDir:  sess.WorkingDir,
+					Prompt:      prompt,
+				})
+				if err != nil {
+					_, _ = s.broker.Publish(fmt.Sprintf("session.%s.session.failed", sess.ID), sess.ID, map[string]any{
+						"session_id": sess.ID,
+						"error":      err.Error(),
+					})
+					return
+				}
+				_, intr, runErr := runtime.BridgeEventsToBroker(s.broker, sess.ID, evCh)
+				if runErr != nil {
+					_, _ = s.broker.Publish(fmt.Sprintf("session.%s.session.failed", sess.ID), sess.ID, map[string]any{
+						"session_id": sess.ID,
+						"error":      runErr.Error(),
+					})
+					return
+				}
+				if intr == nil {
+					_, _ = s.broker.Publish(fmt.Sprintf("session.%s.session.finished", sess.ID), sess.ID, map[string]any{
+						"session_id": sess.ID,
+					})
+				}
+				return
+			}
+		}
+
 		provider, model, err := selectProvider(configDir)
 		if err != nil {
 			slog.Error("failed to initialize LLM provider", "session_id", sess.ID, "error", err)
@@ -423,6 +479,9 @@ func (s *Server) runSessionPrompt(sess *session.Session, prompt string) {
 			})
 			return
 		}
+		if activeProfile.Model != "" {
+			model = activeProfile.Model
+		}
 
 		slog.Info("running session prompt", "session_id", sess.ID, "model", model, "working_dir", sess.WorkingDir)
 
@@ -437,22 +496,6 @@ func (s *Server) runSessionPrompt(sess *session.Session, prompt string) {
 
 		// Expand /skill:<name> or Markdown slash command templates before entering the ReAct loop.
 		prompt = expandPromptTemplate(s.ctx, prompt, sess.WorkingDir, configDir, discoveredSkills)
-
-		primaryMode := agents.ModeBuild
-		if rawMode, ok := sess.GetMetadata("primary_mode"); ok {
-			if ms, ok := rawMode.(string); ok && ms == string(agents.ModePlan) {
-				primaryMode = agents.ModePlan
-			}
-		}
-		profiles := agents.Discover(sess.WorkingDir, sess.WorkingDir, configDir)
-		activeProfile := profiles[string(primaryMode)]
-		if matched, stripped, ok := agents.ResolveMention(prompt, profiles); ok {
-			activeProfile = matched
-			prompt = stripped
-			if matched.Model != "" {
-				model = matched.Model
-			}
-		}
 
 		todoStore := tools.NewTodoStore(sess.ID, s.broker)
 		reg := tools.NewExpandedRegistry(sess.WorkingDir, todoStore)
