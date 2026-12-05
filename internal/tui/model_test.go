@@ -2,6 +2,7 @@ package tui
 
 import (
 	"fmt"
+	"runtime"
 	"strings"
 	"testing"
 	"time"
@@ -85,4 +86,39 @@ func TestTUI_CommandPaletteAndPermissionModal(t *testing.T) {
 	if gotReqID != "perm-9" || gotDecision != "allow_session" {
 		t.Fatalf("unexpected permission resolution: req=%q dec=%q", gotReqID, gotDecision)
 	}
+}
+
+func TestTUI_MemoryFootprint(t *testing.T) {
+	var before, idle, loaded50k uint64
+	runtime.GC()
+	var ms runtime.MemStats
+	runtime.ReadMemStats(&ms)
+	before = ms.HeapAlloc
+
+	m := NewModel(nil, "sess-mem")
+	updated, _ := m.Update(tea.WindowSizeMsg{Width: 120, Height: 40})
+	m = updated.(Model)
+	_ = m.View()
+
+	runtime.GC()
+	runtime.ReadMemStats(&ms)
+	idle = ms.HeapAlloc
+
+	lines := make([]string, 50000)
+	for i := range lines {
+		lines[i] = fmt.Sprintf("output line %d: payload data", i+1)
+	}
+	m.SetChatLines(lines)
+	_ = m.View()
+
+	runtime.GC()
+	runtime.ReadMemStats(&ms)
+	loaded50k = ms.HeapAlloc
+
+	t.Logf("TUI HeapAlloc: baseline=%.2fMB, idle_tui=%.2fMB, with_50k_lines=%.2fMB, runtime_sys=%.2fMB",
+		float64(before)/(1024*1024),
+		float64(idle)/(1024*1024),
+		float64(loaded50k)/(1024*1024),
+		float64(ms.Sys)/(1024*1024),
+	)
 }
