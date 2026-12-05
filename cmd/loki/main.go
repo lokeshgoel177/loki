@@ -11,8 +11,10 @@ import (
 	"syscall"
 	"time"
 
+	tea "github.com/charmbracelet/bubbletea"
 	"github.com/lokeshgoel177/loki/internal/client"
 	"github.com/lokeshgoel177/loki/internal/config"
+	"github.com/lokeshgoel177/loki/internal/tui"
 )
 
 func main() {
@@ -125,6 +127,28 @@ func main() {
 			fmt.Printf("pid=%d uptime=%ds active_sessions=%d clients=%d alloc=%.2fMB sys=%.2fMB\n",
 				st.PID, st.UptimeSeconds, st.ActiveSessions, st.ConnectedClients,
 				float64(st.AllocBytes)/(1024*1024), float64(st.SysBytes)/(1024*1024))
+			return
+
+		case "tui":
+			sid := strings.TrimSpace(*sessionID)
+			if sid == "" {
+				cwd, _ := os.Getwd()
+				sid, err = c.CreateSession(ctx, cwd, "")
+				if err != nil {
+					fmt.Fprintf(os.Stderr, "loki: create session failed: %v\n", err)
+					os.Exit(1)
+				}
+			} else {
+				if _, err := c.AttachSession(ctx, sid, 0); err != nil {
+					fmt.Fprintf(os.Stderr, "loki: attach failed: %v\n", err)
+					os.Exit(1)
+				}
+			}
+			p := tea.NewProgram(tui.NewModel(c, sid), tea.WithAltScreen())
+			if _, err := p.Run(); err != nil {
+				fmt.Fprintf(os.Stderr, "loki: tui error: %v\n", err)
+				os.Exit(1)
+			}
 			return
 		}
 	}

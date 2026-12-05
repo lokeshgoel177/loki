@@ -1,0 +1,411 @@
+package tui
+
+import (
+	"context"
+	"encoding/json"
+	"fmt"
+	"strings"
+
+	"github.com/charmbracelet/bubbles/textinput"
+	"github.com/charmbracelet/bubbles/viewport"
+	tea "github.com/charmbracelet/bubbletea"
+	"github.com/charmbracelet/lipgloss"
+	"github.com/lokeshgoel177/loki/internal/client"
+	"github.com/lokeshgoel177/loki/internal/protocol"
+)
+
+type activePane int
+
+const (
+	paneChat activePane = iota
+	paneTools
+)
+
+// PaletteItem represents a quick-action entry in the Ctrl+P / '/' command palette.
+type PaletteItem struct {
+	Label       string
+	Description string
+	Action      string // "switch_session", "inspect_tools", "select_model", "compact"
+	Value       string
+}
+
+// PermissionPrompt represents an active interactive permission dialog.
+type PermissionPrompt struct {
+	RequestID string
+	ToolName  string
+	Command   string
+	Reason    string
+	Selected  int // 0=Allow once, 1=Allow for session, 2=Deny
+}
+
+// EventMsg wraps a streaming notification from agentd.
+type EventMsg struct {
+	Env *protocol.MessageEnvelope
+}
+
+// StreamClosedMsg signals the daemon event stream closed.
+type StreamClosedMsg struct{}
+
+// Model is the Bubble Tea TUI workspace model.
+type Model struct {
+	client    *client.Client
+	sessionID string
+	modelName string
+
+	width  int
+	height int
+
+	chatVP  viewport.Model
+	toolsVP viewport.Model
+	input   textinput.Model
+
+	chatLines []string
+	toolLines []string
+	diffText  string
+	focus     activePane
+
+	// Command palette (Ctrl+P or '/')
+	showPalette  bool
+	paletteItems []PaletteItem
+	paletteIdx   int
+
+	// Interactive permission modal
+	permPrompt *PermissionPrompt
+	OnPerm     func(reqID, decision string)
+}
+
+// NewModel constructs a TUI Model bound to an optional IPC client and session ID.
+func NewModel(c *client.Client, sessionID string) Model {
+	ti := textinput.New()
+	ti.Placeholder = "Ask Loki... (Ctrl+P: palette, Tab: switch pane, Ctrl+C: quit)"
+	ti.Focus()
+	ti.CharLimit = 4096
+
+	chatVP := viewport.New(60, 20)
+	toolsVP := viewport.New(40, 20)
+
+	return Model{
+		client:    c,
+		sessionID: sessionID,
+		modelName: "claude-sonnet-4-20250514",
+		chatVP:    chatVP,
+		toolsVP:   toolsVP,
+		input:     ti,
+		paletteItems: []PaletteItem{
+			{Label: "Switch Session", Description: "List and attach to another session", Action: "switch_session"},
+			{Label: "Inspect Tools", Description: "Focus live tool & diff panel", Action: "inspect_tools"},
+			{Label: "Model: Claude Sonnet 4", Description: "Switch active model", Action: "select_model", Value: "claude-sonnet-4-20250514"},
+			{Label: "Model: Claude Opus 4", Description: "Switch active model", Action: "select_model", Value: "claude-opus-4-20250514"},
+			{Label: "Compact Context", Description: "Trigger /compact on current session", Action: "compact"},
+		},
+	}
+}
+
+func (m Model) Init() tea.Cmd {
+	if m.client == nil {
+		return textinput.Blink
+	}
+	return tea.Batch(textinput.Blink, waitForEvent(m.client))
+}
+
+func waitForEvent(c *client.Client) tea.Cmd {
+	return func() tea.Msg {
+		ev, ok := <-c.Events()
+		if !ok {
+			return StreamClosedMsg{}
+		}
+		return EventMsg{Env: ev}
+	}
+}
+
+func (m Model) Update(msg tea.Msg) (tea.Model, tea.Cmd) {
+	var cmds []tea.Cmd
+
+	switch msg := msg.(type) {
+	case tea.WindowSizeMsg:
+		m.width = msg.Width
+		m.height = msg.Height
+		m.resizeViewports()
+
+	case EventMsg:
+		m.handleDaemonEvent(msg.Env)
+		if m.client != nil {
+			cmds = append(cmds, waitForEvent(m.client))
+		}
+
+	case tea.KeyMsg:
+		// 1. Permission modal takes priority when active
+		if m.permPrompt != nil {
+			switch msg.String() {
+			case "left", "shift+tab":
+				if m.permPrompt.Selected > 0 {
+					m.permPrompt.Selected--
+				}
+			case "right", "tab":
+				if m.permPrompt.Selected < 2 {
+					m.permPrompt.Selected++
+				}
+			case "1":
+				m.resolvePerm("allow_once")
+			case "2":
+				m.resolvePerm("allow_session")
+			case "3", "esc":
+				m.resolvePerm("deny")
+			case "enter":
+				decisions := []string{"allow_once", "allow_session", "deny"}
+				m.resolvePerm(decisions[m.permPrompt.Selected])
+			}
+			return m, nil
+		}
+
+		// 2. Command palette navigation
+		if m.showPalette {
+			switch msg.String() {
+			case "esc", "ctrl+p":
+				m.showPalette = false
+			case "up", "k":
+				if m.paletteIdx > 0 {
+					m.paletteIdx--
+				}
+			case "down", "j":
+				if m.paletteIdx < len(m.paletteItems)-1 {
+					m.paletteIdx++
+				}
+			case "enter":
+				m.executePaletteItem(m.paletteItems[m.paletteIdx])
+				m.showPalette = false
+			}
+			return m, nil
+		}
+
+		// 3. Global shortcuts
+		switch msg.String() {
+		case "ctrl+c":
+			if m.client != nil && m.sessionID != "" {
+				_ = m.client.CancelSession(context.Background(), m.sessionID)
+			}
+			return m, tea.Quit
+		case "ctrl+p":
+			m.showPalette = true
+			m.paletteIdx = 0
+			return m, nil
+		case "tab":
+			if m.focus == paneChat {
+				m.focus = paneTools
+			} else {
+				m.focus = paneChat
+			}
+			return m, nil
+		case "pgup", "pgdown", "up", "down":
+			if m.focus == paneChat {
+				var cmd tea.Cmd
+				m.chatVP, cmd = m.chatVP.Update(msg)
+				cmds = append(cmds, cmd)
+			} else {
+				var cmd tea.Cmd
+				m.toolsVP, cmd = m.toolsVP.Update(msg)
+				cmds = append(cmds, cmd)
+			}
+			return m, tea.Batch(cmds...)
+		case "enter":
+			val := strings.TrimSpace(m.input.Value())
+			m.input.SetValue("")
+			if val == "/" {
+				m.showPalette = true
+				m.paletteIdx = 0
+				return m, nil
+			}
+			if val != "" {
+				m.AppendChatLine("You: " + val)
+				if m.client != nil && m.sessionID != "" {
+					_ = m.client.SendPrompt(context.Background(), m.sessionID, val)
+				}
+			}
+			return m, nil
+		}
+	}
+
+	var tiCmd tea.Cmd
+	m.input, tiCmd = m.input.Update(msg)
+	cmds = append(cmds, tiCmd)
+	return m, tea.Batch(cmds...)
+}
+
+func (m *Model) resizeViewports() {
+	if m.width <= 0 || m.height <= 0 {
+		return
+	}
+	bodyHeight := m.height - 5
+	if bodyHeight < 5 {
+		bodyHeight = 5
+	}
+	leftW := int(float64(m.width)*0.6) - 4
+	rightW := m.width - leftW - 8
+	if leftW < 20 {
+		leftW = 20
+	}
+	if rightW < 20 {
+		rightW = 20
+	}
+	m.chatVP.Width = leftW
+	m.chatVP.Height = bodyHeight
+	m.toolsVP.Width = rightW
+	m.toolsVP.Height = bodyHeight
+	m.input.Width = m.width - 4
+}
+
+func (m *Model) AppendChatLine(line string) {
+	m.chatLines = append(m.chatLines, line)
+	m.chatVP.SetContent(strings.Join(m.chatLines, "\n"))
+	m.chatVP.GotoBottom()
+}
+
+// SetChatLines replaces the conversation buffer (used for virtual-scroll tests with 50k+ lines).
+func (m *Model) SetChatLines(lines []string) {
+	m.chatLines = lines
+	m.chatVP.SetContent(strings.Join(lines, "\n"))
+}
+
+func (m *Model) AppendToolLine(line string) {
+	m.toolLines = append(m.toolLines, line)
+	m.refreshToolsPane()
+}
+
+func (m *Model) SetDiffPreview(patch string) {
+	m.diffText = RenderDiff(patch)
+	m.refreshToolsPane()
+}
+
+func (m *Model) refreshToolsPane() {
+	content := strings.Join(m.toolLines, "\n")
+	if m.diffText != "" {
+		if content != "" {
+			content += "\n\n"
+		}
+		content += "=== Diff Preview ===\n" + m.diffText
+	}
+	m.toolsVP.SetContent(content)
+	m.toolsVP.GotoBottom()
+}
+
+func (m *Model) handleDaemonEvent(env *protocol.MessageEnvelope) {
+	if env == nil {
+		return
+	}
+	var payload map[string]any
+	if len(env.Params) > 0 {
+		_ = json.Unmarshal(env.Params, &payload)
+	}
+
+	switch env.Method {
+	case "message.delta":
+		if d, ok := payload["delta"].(string); ok {
+			if len(m.chatLines) == 0 {
+				m.chatLines = append(m.chatLines, d)
+			} else {
+				m.chatLines[len(m.chatLines)-1] += d
+			}
+			m.chatVP.SetContent(strings.Join(m.chatLines, "\n"))
+			m.chatVP.GotoBottom()
+		}
+	case "tool.started":
+		name, _ := payload["tool"].(string)
+		m.AppendToolLine(fmt.Sprintf("[running] %s", name))
+	case "tool.output":
+		out, _ := payload["output"].(string)
+		if out != "" {
+			m.AppendToolLine(out)
+		}
+	case "tool.completed":
+		name, _ := payload["tool"].(string)
+		m.AppendToolLine(fmt.Sprintf("[done] %s", name))
+	case "permission.requested":
+		reqID, _ := payload["request_id"].(string)
+		toolName, _ := payload["tool_name"].(string)
+		cmd, _ := payload["command"].(string)
+		reason, _ := payload["reason"].(string)
+		m.permPrompt = &PermissionPrompt{
+			RequestID: reqID,
+			ToolName:  toolName,
+			Command:   cmd,
+			Reason:    reason,
+		}
+	}
+}
+
+func (m *Model) resolvePerm(decision string) {
+	if m.permPrompt == nil {
+		return
+	}
+	reqID := m.permPrompt.RequestID
+	m.permPrompt = nil
+	if m.OnPerm != nil {
+		m.OnPerm(reqID, decision)
+	}
+	m.AppendToolLine(fmt.Sprintf("[permission] %s -> %s", reqID, decision))
+}
+
+func (m *Model) executePaletteItem(item PaletteItem) {
+	switch item.Action {
+	case "inspect_tools":
+		m.focus = paneTools
+	case "select_model":
+		m.modelName = item.Value
+		m.AppendChatLine("[system] switched model to " + item.Value)
+	case "compact":
+		if m.client != nil && m.sessionID != "" {
+			_ = m.client.CompactSession(context.Background(), m.sessionID, "")
+		}
+		m.AppendChatLine("[system] compaction requested")
+	case "switch_session":
+		m.AppendChatLine("[system] use `loki attach <id>` or select session")
+	}
+}
+
+func (m Model) View() string {
+	chatStyle := paneBorder
+	toolsStyle := paneBorder
+	if m.focus == paneChat {
+		chatStyle = activePaneBorder
+	} else {
+		toolsStyle = activePaneBorder
+	}
+
+	leftPane := chatStyle.Render(titleStyle.Render("Conversation") + "\n" + m.chatVP.View())
+	rightPane := toolsStyle.Render(titleStyle.Render("Tools & Diffs") + "\n" + m.toolsVP.View())
+	split := lipgloss.JoinHorizontal(lipgloss.Top, leftPane, rightPane)
+
+	if m.permPrompt != nil {
+		btns := []string{"Allow once", "Allow for session", "Deny"}
+		var renderedBtns []string
+		for i, b := range btns {
+			if i == m.permPrompt.Selected {
+				renderedBtns = append(renderedBtns, selectedBtnStyle.Render("["+b+"]"))
+			} else {
+				renderedBtns = append(renderedBtns, normalBtnStyle.Render("["+b+"]"))
+			}
+		}
+		modal := modalStyle.Render(fmt.Sprintf(
+			"Permission Required: %s\nCommand: %s\nReason: %s\n\n%s",
+			m.permPrompt.ToolName, m.permPrompt.Command, m.permPrompt.Reason,
+			strings.Join(renderedBtns, "  "),
+		))
+		split = lipgloss.JoinVertical(lipgloss.Left, split, modal)
+	} else if m.showPalette {
+		var rows []string
+		rows = append(rows, titleStyle.Render("Command Palette (Esc to close)"))
+		for i, it := range m.paletteItems {
+			prefix := "  "
+			if i == m.paletteIdx {
+				prefix = "> "
+			}
+			rows = append(rows, fmt.Sprintf("%s%s — %s", prefix, it.Label, it.Description))
+		}
+		split = lipgloss.JoinVertical(lipgloss.Left, split, modalStyle.Render(strings.Join(rows, "\n")))
+	}
+
+	status := statusBarStyle.Render(fmt.Sprintf(" session=%s | model=%s | scroll=%.0f%% ",
+		m.sessionID, m.modelName, m.chatVP.ScrollPercent()*100))
+
+	return lipgloss.JoinVertical(lipgloss.Left, split, m.input.View(), status)
+}

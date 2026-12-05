@@ -305,7 +305,7 @@ The roadmap is strictly guided by the architectural invariants defined in `docs/
 
 #### Milestone 3.1: Rich Terminal User Interface (TUI)
 
-- [ ] Build high-performance TUI client using `bubbletea`, `lipgloss`, and `bubbles`:
+- [x] Build high-performance TUI client using `bubbletea`, `lipgloss`, and `bubbles`:
   - **Split-View Workspace:** Conversation viewport, live tool execution panel, file diff viewer.
   - **Virtual Scrolling:** Viewport rendering handling 50,000+ line outputs without UI lag.
   - **Interactive Diffs:** Syntax-highlighted patch and diff preview before applying `EditTool` modifications.
