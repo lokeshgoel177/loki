@@ -222,7 +222,7 @@ The roadmap is strictly guided by the architectural invariants defined in `docs/
 
 #### Milestone 1.8: Minimal Terminal CLI Thin Client (`loki`)
 
-- [ ] Implement thin CLI client:
+- [x] Implement thin CLI client:
   - Command flags: `loki [prompt]`, `loki --new`, `loki --session <id>`.
   - Connect to `agentd` IPC, authenticate, request or resume session.
   - Live stream rendering of markdown chunks to stdout.

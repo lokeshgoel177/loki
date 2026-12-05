@@ -2,16 +2,19 @@ package daemon
 
 import (
 	"context"
+	"encoding/json"
 	"fmt"
 	"log/slog"
 	"net"
 	"os"
+	"strings"
 	"sync"
 
 	"github.com/lokeshgoel177/loki/internal/config"
 	"github.com/lokeshgoel177/loki/internal/events"
 	"github.com/lokeshgoel177/loki/internal/ipc"
 	"github.com/lokeshgoel177/loki/internal/protocol"
+	"github.com/lokeshgoel177/loki/internal/session"
 )
 
 // Server encapsulates the background agentd daemon runtime.
@@ -19,6 +22,7 @@ type Server struct {
 	cfg       *config.Config
 	transport ipc.Transport
 	broker    *events.EventBroker
+	sessions  *session.Manager
 	listener  net.Listener
 
 	ctx    context.Context
@@ -44,6 +48,7 @@ func NewServer(cfg *config.Config, broker *events.EventBroker, transport ipc.Tra
 		cfg:       cfg,
 		transport: transport,
 		broker:    broker,
+		sessions:  session.NewManager(broker),
 		ctx:       ctx,
 		cancel:    cancel,
 		conns:     make(map[net.Conn]struct{}),
@@ -178,6 +183,7 @@ func (s *Server) handleConnection(conn net.Conn) {
 	}()
 
 	fc := protocol.NewFramedConn(conn)
+	subscribed := make(map[string]bool)
 
 	for {
 		env, err := fc.ReadEnvelope()
@@ -186,19 +192,137 @@ func (s *Server) handleConnection(conn net.Conn) {
 			return
 		}
 
-		// Basic handshake/ping handler; future milestones will route to the ReAct session loop
-		if env.Method == "ping" {
-			resp := &protocol.MessageEnvelope{
-				JSONRPC:   protocol.JSONRPCVersion,
-				ID:        env.ID,
-				Result:    []byte(`"pong"`),
-				Timestamp: env.Timestamp,
-			}
-			if err := fc.WriteEnvelope(resp); err != nil {
-				return
-			}
+		if err := s.dispatchEnvelope(fc, env, subscribed); err != nil {
+			return
 		}
 	}
+}
+
+func (s *Server) dispatchEnvelope(fc *protocol.FramedConn, env *protocol.MessageEnvelope, subscribed map[string]bool) error {
+	writeResult := func(res any) error {
+		b, err := json.Marshal(res)
+		if err != nil {
+			return err
+		}
+		return fc.WriteEnvelope(&protocol.MessageEnvelope{
+			JSONRPC:   protocol.JSONRPCVersion,
+			ID:        env.ID,
+			Result:    b,
+			Timestamp: env.Timestamp,
+		})
+	}
+	writeErr := func(code int, msg string) error {
+		return fc.WriteEnvelope(&protocol.MessageEnvelope{
+			JSONRPC: protocol.JSONRPCVersion,
+			ID:      env.ID,
+			Error: &protocol.RPCError{
+				Code:    code,
+				Message: msg,
+			},
+			Timestamp: env.Timestamp,
+		})
+	}
+
+	switch env.Method {
+	case "ping":
+		return writeResult("pong")
+
+	case "session.create":
+		var params struct {
+			WorkingDir string `json:"working_dir"`
+			GitBranch  string `json:"git_branch"`
+		}
+		if len(env.Params) > 0 {
+			_ = json.Unmarshal(env.Params, &params)
+		}
+		sess := s.sessions.CreateSession(params.WorkingDir, params.GitBranch)
+		if !subscribed[sess.ID] {
+			subscribed[sess.ID] = true
+			s.forwardSessionEvents(fc, sess.ID)
+		}
+		return writeResult(map[string]string{"session_id": sess.ID})
+
+	case "session.resume":
+		var params struct {
+			SessionID string `json:"session_id"`
+		}
+		if err := json.Unmarshal(env.Params, &params); err != nil || params.SessionID == "" {
+			return writeErr(protocol.ErrCodeInvalidParams, "session_id is required")
+		}
+		sess, ok := s.sessions.Get(params.SessionID)
+		if !ok {
+			return writeErr(protocol.ErrCodeInvalidParams, "session not found")
+		}
+		if !subscribed[sess.ID] {
+			subscribed[sess.ID] = true
+			s.forwardSessionEvents(fc, sess.ID)
+		}
+		return writeResult(map[string]any{"session_id": sess.ID, "state": sess.State})
+
+	case "session.prompt":
+		var params struct {
+			SessionID string `json:"session_id"`
+			Prompt    string `json:"prompt"`
+		}
+		if err := json.Unmarshal(env.Params, &params); err != nil || params.SessionID == "" {
+			return writeErr(protocol.ErrCodeInvalidParams, "session_id and prompt are required")
+		}
+		if _, ok := s.sessions.Get(params.SessionID); !ok {
+			return writeErr(protocol.ErrCodeInvalidParams, "session not found")
+		}
+		return writeResult(map[string]string{"status": "accepted"})
+
+	case "session.cancel":
+		var params struct {
+			SessionID string `json:"session_id"`
+		}
+		if err := json.Unmarshal(env.Params, &params); err != nil || params.SessionID == "" {
+			return writeErr(protocol.ErrCodeInvalidParams, "session_id is required")
+		}
+		sess, ok := s.sessions.Get(params.SessionID)
+		if !ok {
+			return writeErr(protocol.ErrCodeInvalidParams, "session not found")
+		}
+		sess.Cancel()
+		_, _ = s.broker.Publish(fmt.Sprintf("session.%s.session.finished", sess.ID), sess.ID, map[string]any{
+			"session_id": sess.ID,
+			"cancelled":  true,
+		})
+		return writeResult(map[string]string{"status": "cancelled"})
+
+	default:
+		return writeErr(protocol.ErrCodeMethodNotFound, "method not found: "+env.Method)
+	}
+}
+
+func (s *Server) forwardSessionEvents(fc *protocol.FramedConn, sessionID string) {
+	if s.broker == nil {
+		return
+	}
+	subID := fmt.Sprintf("conn-%p-%s", fc, sessionID)
+	sub := s.broker.Subscribe(subID, []string{"session." + sessionID + ".>"})
+	s.wg.Add(1)
+	go func() {
+		defer s.wg.Done()
+		defer s.broker.Unsubscribe(sub.ID)
+
+		prefix := "session." + sessionID + "."
+		for {
+			select {
+			case <-s.ctx.Done():
+				return
+			case ev, ok := <-sub.Queue:
+				if !ok {
+					return
+				}
+				env := *ev
+				env.Method = strings.TrimPrefix(env.Method, prefix)
+				if err := fc.WriteEnvelope(&env); err != nil {
+					return
+				}
+			}
+		}
+	}()
 }
 
 // IsRunning reports whether the server is actively running.
