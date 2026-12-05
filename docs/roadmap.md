@@ -256,7 +256,7 @@ The roadmap is strictly guided by the architectural invariants defined in `docs/
 
 #### Milestone 2.2: Shared MCP (Model Context Protocol) Manager
 
-- [ ] Implement central MCP Manager (`internal/mcp`):
+- [x] Implement central MCP Manager (`internal/mcp`):
   - Read user MCP configuration (`~/.config/loki/mcp.json`).
   - Manage MCP server lifecycles over standard I/O (stdio) and Server-Sent Events (SSE).
   - Single server instance shared across multiple agent sessions (e.g., one GitHub MCP server instance serving Terminal 1 and Neovim).
