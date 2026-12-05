@@ -93,28 +93,65 @@ func (b *providerBridge) StreamChat(ctx context.Context, messages []agent.ChatMe
 	return out, nil
 }
 
+func selectProviderFromEnv() (llm.Provider, string, error) {
+	modelOverride := os.Getenv("LOKI_MODEL")
+
+	if geminiKey := firstNonEmpty(os.Getenv("GEMINI_API_KEY"), os.Getenv("GOOGLE_API_KEY")); geminiKey != "" {
+		p, err := llm.NewGeminiProvider(llm.GeminiConfig{APIKey: geminiKey})
+		if err != nil {
+			return nil, "", err
+		}
+		model := "gemini-2.5-flash"
+		if modelOverride != "" {
+			model = modelOverride
+		}
+		return p, model, nil
+	}
+
+	if anthropicKey := os.Getenv("ANTHROPIC_API_KEY"); anthropicKey != "" {
+		p, err := llm.NewAnthropicProvider(llm.AnthropicConfig{APIKey: anthropicKey})
+		if err != nil {
+			return nil, "", err
+		}
+		model := defaultModel
+		if modelOverride != "" {
+			model = modelOverride
+		}
+		return p, model, nil
+	}
+
+	return nil, "", nil
+}
+
+func firstNonEmpty(vals ...string) string {
+	for _, v := range vals {
+		if v != "" {
+			return v
+		}
+	}
+	return ""
+}
+
 func (s *Server) runSessionPrompt(sess *session.Session, prompt string) {
 	s.wg.Add(1)
 	go func() {
 		defer s.wg.Done()
 
-		apiKey := os.Getenv("ANTHROPIC_API_KEY")
-		if apiKey == "" {
-			_, _ = s.broker.Publish(fmt.Sprintf("session.%s.message.delta", sess.ID), sess.ID, map[string]any{
-				"session_id": sess.ID,
-				"delta":      "ANTHROPIC_API_KEY is not set. Set ANTHROPIC_API_KEY and restart agentd to run LLM prompts.",
-			})
-			_, _ = s.broker.Publish(fmt.Sprintf("session.%s.session.finished", sess.ID), sess.ID, map[string]any{
-				"session_id": sess.ID,
-			})
-			return
-		}
-
-		provider, err := llm.NewAnthropicProvider(llm.AnthropicConfig{APIKey: apiKey})
+		provider, model, err := selectProviderFromEnv()
 		if err != nil {
 			_, _ = s.broker.Publish(fmt.Sprintf("session.%s.session.failed", sess.ID), sess.ID, map[string]any{
 				"session_id": sess.ID,
 				"error":      err.Error(),
+			})
+			return
+		}
+		if provider == nil {
+			_, _ = s.broker.Publish(fmt.Sprintf("session.%s.message.delta", sess.ID), sess.ID, map[string]any{
+				"session_id": sess.ID,
+				"delta":      "No LLM API key configured. Set GEMINI_API_KEY (or GOOGLE_API_KEY / ANTHROPIC_API_KEY) and restart agentd.",
+			})
+			_, _ = s.broker.Publish(fmt.Sprintf("session.%s.session.finished", sess.ID), sess.ID, map[string]any{
+				"session_id": sess.ID,
 			})
 			return
 		}
@@ -123,7 +160,7 @@ func (s *Server) runSessionPrompt(sess *session.Session, prompt string) {
 		reg := tools.NewDefaultRegistry(sess.WorkingDir)
 		bridge := &providerBridge{
 			provider: provider,
-			model:    defaultModel,
+			model:    model,
 			agentsMD: agentsMD,
 		}
 		eng := agent.NewEngine(bridge, reg, s.broker, reg.Definitions())
