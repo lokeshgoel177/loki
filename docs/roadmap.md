@@ -609,10 +609,10 @@ The roadmap is strictly guided by the architectural invariants defined in `docs/
 
 #### Milestone 9.2: First-Class Native LangGraph Support (`internal/runtime/langgraph`)
 
-- [ ] **Two Seamless Execution Topologies:**
+- [x] **Two Seamless Execution Topologies:**
   1. **Local Managed Graph Supervisor (`langgraph.json` / `loki.json`):** Configure local Python (`uv run langgraph dev` / `uvicorn` ASGI worker) or TypeScript (`npx @langchain/langgraph-cli`) projects. `agentd` auto-spawns the local LangGraph server on demand using OS process-group isolation (`Setpgid` / Windows Job Objects), streams stderr logs cleanly via `slog`, and **auto-stops idle graph workers** after inactivity so Python/Node RAM never leaks into idle system footprint.
   2. **Remote LangGraph Platform / Self-Hosted Agent Server:** Attach directly to any remote LangGraph endpoint (`url`, `assistant_id`, bearer/API key from `internal/auth`) using the official **Agent Protocol** REST + SSE specification.
-- [ ] **Full LangGraph Protocol & Semantic Feature Mapping:**
+- [x] **Full LangGraph Protocol & Semantic Feature Mapping:**
   - **Assistants Discovery:** Auto-list compiled graphs/assistants (`GET /assistants/search`) as selectable Loki models/agents (`@langgraph:<assistant_id>` or `/agent` picker).
   - **Threads & Checkpointer Synchronization:** Map each Loki `session_id` (and `/fork` branch) cleanly to a LangGraph `thread_id`; expose `checkpoint_id` & `checkpoint_ns` inside Loki's `/tree` view so time-traveling a Loki node can also replay/rewind LangGraph checkpointer state (`POST /threads/{id}/state` / `checkpoint_id` resume).
   - **Multi-Mode SSE Streaming Translation:** Subscribe to `stream_mode: ["messages", "updates", "values", "custom", "events"]`:
@@ -620,7 +620,7 @@ The roadmap is strictly guided by the architectural invariants defined in `docs/
     - `updates` / subgraph node transitions -> new structured `graph.node_started` & `graph.node_finished` events rendered as live graph execution pipelines in TUI/Web/VS Code!
     - `values` / state channel snapshots -> inspectable JSON State Drawer in TUI/Web UI (plus LangSmith trace deep-link if trace metadata is present).
   - **Native `interrupt()` -> Loki Permission & HIL Handshake:** Detect `__interrupt__` payloads mid-run, suspend session into `AwaitingPermission` / `AwaitingInput`, surface rich prompt/choice/edit cards in CLI/TUI/VS Code/Neovim/Web, and send `command: {"resume": <user_decision>}` cleanly back to `/threads/{id}/runs/stream`.
-- [ ] **Bidirectional Loki Tool Bridge (Embedded MCP Endpoint for External Graphs):**
+- [x] **Bidirectional Loki Tool Bridge (Embedded MCP Endpoint for External Graphs):**
   - Expose `agentd`'s workspace capabilities (`Read`, `Glob`, `Grep`, `Edit`, `Write`, `Bash`, `LspTool`) over a local authenticated MCP server URL (`http://127.0.0.1:<ephemeral-port>/mcp`) that spawned LangGraph Python/JS agents can mount automatically.
   - Result: **LangGraph Python/TS agents gain Loki's zero-index lazy retrieval, 500-line output truncation gate, interactive permission prompts, and shadow Git `/undo` safety automatically!**
 

@@ -501,6 +501,18 @@ func (c *Client) SetThinkingLevel(ctx context.Context, sessionID, level string) 
 	return err
 }
 
+// ResumeRuntimeInterrupt resumes a paused external runtime (e.g. LangGraph interrupt()) with user payload.
+func (c *Client) ResumeRuntimeInterrupt(ctx context.Context, sessionID, runtimeID, threadID, interruptID string, payload any) error {
+	_, err := c.Call(ctx, "session.resume_interrupt", map[string]any{
+		"session_id":   sessionID,
+		"runtime_id":   runtimeID,
+		"thread_id":    threadID,
+		"interrupt_id": interruptID,
+		"payload":      payload,
+	})
+	return err
+}
+
 // SetPrimaryMode toggles between "build" (full access) and "plan" (read-only) mode.
 func (c *Client) SetPrimaryMode(ctx context.Context, sessionID, mode string) error {
 	_, err := c.Call(ctx, "session.set_mode", map[string]string{

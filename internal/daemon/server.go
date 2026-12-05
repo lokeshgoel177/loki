@@ -20,6 +20,7 @@ import (
 	"github.com/lokeshgoel177/loki/internal/lsp"
 	"github.com/lokeshgoel177/loki/internal/protocol"
 	agentrt "github.com/lokeshgoel177/loki/internal/runtime"
+	"github.com/lokeshgoel177/loki/internal/runtime/langgraph"
 	"github.com/lokeshgoel177/loki/internal/session"
 	"github.com/lokeshgoel177/loki/internal/snapshot"
 	"github.com/lokeshgoel177/loki/internal/store"
@@ -35,6 +36,7 @@ type Server struct {
 	store         *store.Store
 	lspMgr        *lsp.Manager
 	runtimes      *agentrt.Registry
+	lgRuntime     *langgraph.Runtime
 	listener      net.Listener
 	startedAt     time.Time
 	promptHandler func(*session.Session, string)
@@ -74,6 +76,19 @@ func NewServer(cfg *config.Config, broker *events.EventBroker, transport ipc.Tra
 		ctx:       ctx,
 		cancel:    cancel,
 		conns:     make(map[net.Conn]struct{}),
+	}
+	if lgURL := strings.TrimSpace(os.Getenv("LOKI_LANGGRAPH_URL")); lgURL != "" || strings.TrimSpace(os.Getenv("LANGGRAPH_URL")) != "" {
+		if lgURL == "" {
+			lgURL = strings.TrimSpace(os.Getenv("LANGGRAPH_URL"))
+		}
+		assistantID := firstNonEmpty(os.Getenv("LOKI_LANGGRAPH_ASSISTANT"), os.Getenv("LANGGRAPH_ASSISTANT_ID"), "agent")
+		lgRT := langgraph.NewRuntime(langgraph.Config{
+			BaseURL:     lgURL,
+			AssistantID: assistantID,
+			APIKey:      firstNonEmpty(os.Getenv("LANGSMITH_API_KEY"), os.Getenv("LANGGRAPH_API_KEY")),
+		})
+		s.lgRuntime = lgRT
+		s.runtimes.Register(lgRT)
 	}
 	s.promptHandler = s.runSessionPrompt
 	return s
@@ -143,6 +158,9 @@ func (s *Server) Start() error {
 					return
 				case <-t.C:
 					s.lspMgr.EvictIdle()
+					if s.lgRuntime != nil {
+						s.lgRuntime.EvictIdle()
+					}
 				}
 			}
 		}()
@@ -189,6 +207,9 @@ func (s *Server) Stop() error {
 
 	if s.lspMgr != nil {
 		s.lspMgr.Close()
+	}
+	if s.lgRuntime != nil {
+		s.lgRuntime.StopLocal()
 	}
 
 	if s.store != nil {
@@ -310,6 +331,9 @@ func (s *Server) dispatchEnvelope(fc *protocol.FramedConn, env *protocol.Message
 		if s.lspMgr != nil {
 		s.lspMgr.Close()
 	}
+	if s.lgRuntime != nil {
+		s.lgRuntime.StopLocal()
+	}
 
 	if s.store != nil {
 			_ = s.store.UpsertSession(s.ctx, store.SessionRecord{
@@ -371,6 +395,9 @@ func (s *Server) dispatchEnvelope(fc *protocol.FramedConn, env *protocol.Message
 		if s.lspMgr != nil {
 		s.lspMgr.Close()
 	}
+	if s.lgRuntime != nil {
+		s.lgRuntime.StopLocal()
+	}
 
 	if s.store != nil {
 			messages, _ = s.store.ListMessages(s.ctx, params.SessionID)
@@ -403,6 +430,9 @@ func (s *Server) dispatchEnvelope(fc *protocol.FramedConn, env *protocol.Message
 		byID := make(map[string]sessionSummary)
 		if s.lspMgr != nil {
 		s.lspMgr.Close()
+	}
+	if s.lgRuntime != nil {
+		s.lgRuntime.StopLocal()
 	}
 
 	if s.store != nil {
@@ -443,6 +473,9 @@ func (s *Server) dispatchEnvelope(fc *protocol.FramedConn, env *protocol.Message
 		if s.lspMgr != nil {
 		s.lspMgr.Close()
 	}
+	if s.lgRuntime != nil {
+		s.lgRuntime.StopLocal()
+	}
 
 	if s.store != nil {
 			if rec, err := s.store.GetSession(s.ctx, params.SessionID); err == nil {
@@ -462,6 +495,9 @@ func (s *Server) dispatchEnvelope(fc *protocol.FramedConn, env *protocol.Message
 		var messages []store.MessageRecord
 		if s.lspMgr != nil {
 		s.lspMgr.Close()
+	}
+	if s.lgRuntime != nil {
+		s.lgRuntime.StopLocal()
 	}
 
 	if s.store != nil {
@@ -849,6 +885,9 @@ func (s *Server) resolveSessionWorkingDir(sessionID string) string {
 	}
 	if s.lspMgr != nil {
 		s.lspMgr.Close()
+	}
+	if s.lgRuntime != nil {
+		s.lgRuntime.StopLocal()
 	}
 
 	if s.store != nil {

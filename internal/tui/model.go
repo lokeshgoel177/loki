@@ -559,6 +559,22 @@ func (m *Model) handleDaemonEvent(env *protocol.MessageEnvelope) {
 		name, _ := payload["tool"].(string)
 		errMsg, _ := payload["error"].(string)
 		m.AppendToolLine(fmt.Sprintf("[error] %s: %s", name, errMsg))
+	case "graph.node_started":
+		node, _ := payload["node"].(string)
+		m.AppendToolLine("[graph] -> node " + node)
+	case "graph.node_finished":
+		node, _ := payload["node"].(string)
+		m.AppendToolLine("[graph] <- done " + node)
+	case "runtime.interrupt":
+		q, _ := payload["question"].(string)
+		m.AppendChatLine("[interrupt] " + q)
+		intrID, _ := payload["interrupt_id"].(string)
+		m.permPrompt = &PermissionPrompt{
+			RequestID: intrID,
+			ToolName:  "langgraph.interrupt",
+			Command:   q,
+			Reason:    "Graph execution paused for human input",
+		}
 	case "queue.updated":
 		sc, _ := payload["steer_count"].(float64)
 		fc, _ := payload["follow_up_count"].(float64)
