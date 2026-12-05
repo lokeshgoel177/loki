@@ -27,6 +27,7 @@ func TestClient_SessionStreamAndCancel(t *testing.T) {
 
 	broker := events.NewEventBroker()
 	srv := daemon.NewServer(cfg, broker, ipc.NewDefaultTransport())
+	srv.SetPromptHandler(nil)
 	if err := srv.Start(); err != nil {
 		t.Fatalf("daemon Start: %v", err)
 	}
@@ -95,6 +96,7 @@ func TestClient_MultiplexAttachDetachedAndCommands(t *testing.T) {
 
 	broker := events.NewEventBroker()
 	srv := daemon.NewServer(cfg, broker, ipc.NewDefaultTransport())
+	srv.SetPromptHandler(nil)
 	if err := srv.Start(); err != nil {
 		t.Fatalf("daemon Start: %v", err)
 	}

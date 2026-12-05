@@ -27,9 +27,10 @@ type Server struct {
 	broker    *events.EventBroker
 	sessions  *session.Manager
 	clients   *ClientRegistry
-	store     *store.Store
-	listener  net.Listener
-	startedAt time.Time
+	store         *store.Store
+	listener      net.Listener
+	startedAt     time.Time
+	promptHandler func(*session.Session, string)
 
 	ctx    context.Context
 	cancel context.CancelFunc
@@ -50,7 +51,7 @@ func NewServer(cfg *config.Config, broker *events.EventBroker, transport ipc.Tra
 	}
 
 	ctx, cancel := context.WithCancel(context.Background())
-	return &Server{
+	s := &Server{
 		cfg:       cfg,
 		transport: transport,
 		broker:    broker,
@@ -60,6 +61,13 @@ func NewServer(cfg *config.Config, broker *events.EventBroker, transport ipc.Tra
 		cancel:    cancel,
 		conns:     make(map[net.Conn]struct{}),
 	}
+	s.promptHandler = s.runSessionPrompt
+	return s
+}
+
+// SetPromptHandler overrides the handler invoked on session.prompt (useful for tests).
+func (s *Server) SetPromptHandler(fn func(*session.Session, string)) {
+	s.promptHandler = fn
 }
 
 // Start validates PID locks, binds the IPC listener, and begins accepting connections in the background.
@@ -446,8 +454,12 @@ func (s *Server) dispatchEnvelope(fc *protocol.FramedConn, env *protocol.Message
 		if err := json.Unmarshal(env.Params, &params); err != nil || params.SessionID == "" {
 			return writeErr(protocol.ErrCodeInvalidParams, "session_id and prompt are required")
 		}
-		if _, ok := s.sessions.Get(params.SessionID); !ok {
+		sess, ok := s.sessions.Get(params.SessionID)
+		if !ok {
 			return writeErr(protocol.ErrCodeInvalidParams, "session not found")
+		}
+		if s.promptHandler != nil {
+			s.promptHandler(sess, params.Prompt)
 		}
 		return writeResult(map[string]string{"status": "accepted"})
 

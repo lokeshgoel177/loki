@@ -54,3 +54,7 @@ Thumbs.db
 # Coverage reports
 coverage.txt
 coverage.html
+
+# Node / VS Code extension build artifacts
+node_modules/
+editors/vscode/loki-vscode/out/
