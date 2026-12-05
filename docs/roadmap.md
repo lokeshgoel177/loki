@@ -679,13 +679,13 @@ The roadmap is strictly guided by the architectural invariants defined in `docs/
 
 #### Milestone 10.3: Sharing, Onboarding (`/init`, `/connect`) & CI/GitHub Automation
 
-- [ ] **Privacy-Safe Session Sharing (`/share`, `/unshare`, `/export`):**
+- [x] **Privacy-Safe Session Sharing (`/share`, `/unshare`, `/export`):**
   - `/export [path] [--format md|html|jsonl]`: Generate clean Markdown, standalone single-file dark/light HTML transcript (no external CDN deps), or Pi-compatible JSONL.
   - `/share` & `/unshare`: Mandatory secret/credential scrubbing pass (API keys, JWTs, high-entropy tokens, `.env` values) before publishing to configured share backend (local web gateway permalink, GitHub Gist, S3/R2, or custom team endpoint) with instant revocation via `/unshare`.
-- [ ] **Guided Onboarding (`/init`, `/connect`):**
+- [x] **Guided Onboarding (`/init`, `/connect`):**
   - `/init`: Scans workspace build files (`go.mod`, `package.json`, `pyproject.toml`, `Cargo.toml`, `langgraph.json`) using lazy read tools and drafts/updates tailored `AGENTS.md`.
   - `/connect`: Interactive terminal/UI wizard for provider API keys, OAuth login, Ollama endpoint verification, and optional LangGraph server registration.
-- [ ] **GitHub CI & PR Automation (`loki github`):**
+- [x] **GitHub CI & PR Automation (`loki github`):**
   - `loki github install` generates `.github/workflows/loki.yml` allowing `@loki` mentions in PR comments and issues to execute `loki run` headlessly inside CI, run tests, commit fixes/patches, and post structured PR review comments.
 
 ---

@@ -18,6 +18,7 @@ import (
 	"github.com/lokeshgoel177/loki/internal/client"
 	"github.com/lokeshgoel177/loki/internal/media"
 	"github.com/lokeshgoel177/loki/internal/protocol"
+	"github.com/lokeshgoel177/loki/internal/share"
 )
 
 type activePane int
@@ -121,7 +122,7 @@ func NewModel(c *client.Client, sessionID string) Model {
 		themeName:     "default",
 		themes:        LoadThemes(""),
 		keys:          DefaultKeybindings(),
-		slashCommands: []string{"/tree", "/fork", "/clone", "/undo", "/redo", "/diff", "/plan", "/build", "/vim", "/themes", "/hotkeys", "/reload", "/editor", "/compact"},
+		slashCommands: []string{"/tree", "/fork", "/clone", "/undo", "/redo", "/diff", "/plan", "/build", "/vim", "/themes", "/hotkeys", "/reload", "/editor", "/export", "/share", "/init", "/compact"},
 		chatVP:        chatVP,
 		toolsVP:   toolsVP,
 		input:     ti,
@@ -490,6 +491,32 @@ func (m Model) Update(msg tea.Msg) (tea.Model, tea.Cmd) {
 					_ = m.client.SetPrimaryMode(context.Background(), m.sessionID, mode)
 				}
 				m.AppendChatLine("[system] mode -> " + strings.ToUpper(mode))
+				return m, nil
+			}
+			if val == "/init" {
+				cwd, _ := os.Getwd()
+				target := filepath.Join(cwd, "AGENTS.md")
+				if _, err := os.Stat(target); err == nil {
+					m.AppendChatLine("[system] AGENTS.md already exists")
+				} else if os.WriteFile(target, []byte(share.GenerateStarterAgentsMD(cwd)), 0o644) == nil {
+					m.AppendChatLine("[system] generated starter AGENTS.md")
+				}
+				return m, nil
+			}
+			if val == "/export" || val == "/share" {
+				var entries []share.TranscriptEntry
+				for _, l := range m.chatLines {
+					entries = append(entries, share.TranscriptEntry{Role: "transcript", Content: l})
+				}
+				outPath := m.sessionID + ".md"
+				body, redacted := share.ExportMarkdown(m.sessionID, entries)
+				if val == "/share" {
+					outPath = filepath.Join(os.TempDir(), m.sessionID+".html")
+					body, redacted = share.ExportHTML(m.sessionID, entries)
+				}
+				if os.WriteFile(outPath, []byte(body), 0o600) == nil {
+					m.AppendChatLine(fmt.Sprintf("[system] wrote %s (redacted %d secrets)", outPath, redacted))
+				}
 				return m, nil
 			}
 			if val == "/vim" {

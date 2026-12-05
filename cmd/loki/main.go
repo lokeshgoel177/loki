@@ -24,6 +24,7 @@ import (
 	"github.com/lokeshgoel177/loki/internal/runtime/rpc"
 	"github.com/lokeshgoel177/loki/internal/service"
 	"github.com/lokeshgoel177/loki/internal/session"
+	"github.com/lokeshgoel177/loki/internal/share"
 	"github.com/lokeshgoel177/loki/internal/tui"
 	"github.com/lokeshgoel177/loki/internal/web"
 )
@@ -53,6 +54,35 @@ func main() {
 	if len(args) > 0 && args[0] == "models" {
 		handleModelsCLI(*configPath, args[1:])
 		return
+	}
+	if len(args) > 0 && args[0] == "init" {
+		cwd, _ := os.Getwd()
+		content := share.GenerateStarterAgentsMD(cwd)
+		target := filepath.Join(cwd, "AGENTS.md")
+		if _, err := os.Stat(target); err == nil {
+			fmt.Printf("AGENTS.md already exists at %s\n", target)
+			return
+		}
+		if err := os.WriteFile(target, []byte(content), 0o644); err != nil {
+			fmt.Fprintf(os.Stderr, "loki: init failed: %v\n", err)
+			os.Exit(1)
+		}
+		fmt.Printf("created %s\n", target)
+		return
+	}
+	if len(args) > 0 && args[0] == "github" {
+		if len(args) >= 2 && args[1] == "install" {
+			cwd, _ := os.Getwd()
+			p, err := share.InstallGitHubWorkflow(cwd)
+			if err != nil {
+				fmt.Fprintf(os.Stderr, "loki: github install failed: %v\n", err)
+				os.Exit(1)
+			}
+			fmt.Printf("installed workflow at %s\n", p)
+			return
+		}
+		fmt.Fprintln(os.Stderr, "Usage: loki github install")
+		os.Exit(2)
 	}
 	if len(args) > 0 && args[0] == "mcp" {
 		handleMCPCLI(*configPath, args[1:])
@@ -370,6 +400,62 @@ func main() {
 				os.Exit(1)
 			}
 			fmt.Print(patch)
+			return
+
+		case "export", "share", "unshare":
+			if *sessionID == "" {
+				fmt.Fprintln(os.Stderr, "Usage: loki --session <id> <export [path]|share|unshare>")
+				os.Exit(2)
+			}
+			if args[0] == "unshare" {
+				ok, err := share.RevokeShare(cfg.LokiDir, *sessionID)
+				if err != nil {
+					fmt.Fprintf(os.Stderr, "loki: unshare failed: %v\n", err)
+					os.Exit(1)
+				}
+				fmt.Printf("share revoked=%v\n", ok)
+				return
+			}
+			rawMsgs, err := c.GetLogs(ctx, *sessionID)
+			if err != nil {
+				fmt.Fprintf(os.Stderr, "loki: logs failed: %v\n", err)
+				os.Exit(1)
+			}
+			entries := make([]share.TranscriptEntry, 0, len(rawMsgs))
+			for _, raw := range rawMsgs {
+				var m struct {
+					Role    string `json:"Role"`
+					Content string `json:"Content"`
+				}
+				if json.Unmarshal(raw, &m) == nil {
+					entries = append(entries, share.TranscriptEntry{Role: m.Role, Content: m.Content})
+				}
+			}
+			if args[0] == "share" {
+				p, redacted, err := share.SaveShare(cfg.LokiDir, *sessionID, entries)
+				if err != nil {
+					fmt.Fprintf(os.Stderr, "loki: share failed: %v\n", err)
+					os.Exit(1)
+				}
+				fmt.Printf("shared session bundle: %s (redacted %d secret(s))\n", p, redacted)
+				return
+			}
+			outPath := *sessionID + ".md"
+			if len(args) >= 2 {
+				outPath = args[1]
+			}
+			var body string
+			var redacted int
+			if strings.HasSuffix(strings.ToLower(outPath), ".html") {
+				body, redacted = share.ExportHTML(*sessionID, entries)
+			} else {
+				body, redacted = share.ExportMarkdown(*sessionID, entries)
+			}
+			if err := os.WriteFile(outPath, []byte(body), 0o600); err != nil {
+				fmt.Fprintf(os.Stderr, "loki: export write failed: %v\n", err)
+				os.Exit(1)
+			}
+			fmt.Printf("exported %s -> %s (redacted %d secret(s))\n", *sessionID, outPath, redacted)
 			return
 
 		case "acp":
