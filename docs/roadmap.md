@@ -185,7 +185,7 @@ The roadmap is strictly guided by the architectural invariants defined in `docs/
 
 #### Milestone 1.5: Lazy Retrieval & Editing Tool Set
 
-- [ ] Implement stateless, spawn-and-die built-in tools (`internal/tools`):
+- [x] Implement stateless, spawn-and-die built-in tools (`internal/tools`):
   - `ReadTool`: Direct `os.ReadFile` with line slicing (`start_line`, `end_line`), capped at 500 lines or 40KB.
   - `GlobTool`: Fast file pattern matching via `filepath.WalkDir`, capped at 100 results.
   - `GrepTool`: Regex search spawning native `ripgrep` (`rg --json`) as a transient subprocess, capped at 50 matches (file, line, trimmed content). Subprocess terminates in milliseconds.
