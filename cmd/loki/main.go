@@ -13,8 +13,10 @@ import (
 	"time"
 
 	tea "github.com/charmbracelet/bubbletea"
+	"github.com/lokeshgoel177/loki/internal/auth"
 	"github.com/lokeshgoel177/loki/internal/client"
 	"github.com/lokeshgoel177/loki/internal/config"
+	"github.com/lokeshgoel177/loki/internal/llm"
 	"github.com/lokeshgoel177/loki/internal/service"
 	"github.com/lokeshgoel177/loki/internal/tui"
 )
@@ -28,8 +30,17 @@ func main() {
 
 	args := flag.Args()
 	if len(args) == 0 && !*newSession && *sessionID == "" {
-		fmt.Fprintln(os.Stderr, "Usage: loki [--new] [--session <id>] [--config <path>] [prompt | sessions | attach <id> | kill <id> | logs <id> | compact | status | tui | service <install|uninstall>]")
+		fmt.Fprintln(os.Stderr, "Usage: loki [--new] [--session <id>] [--config <path>] [prompt | sessions | attach <id> | kill <id> | logs <id> | compact | status | tui | auth <login|list|logout> | models [list|refresh] | service <install|uninstall>]")
 		os.Exit(2)
+	}
+
+	if len(args) > 0 && args[0] == "auth" {
+		handleAuthCLI(*configPath, args[1:])
+		return
+	}
+	if len(args) > 0 && args[0] == "models" {
+		handleModelsCLI(*configPath, args[1:])
+		return
 	}
 
 	if len(args) > 0 && args[0] == "service" {
@@ -225,5 +236,108 @@ func main() {
 	if err := client.RenderStream(ctx, c, activeSession, os.Stdout); err != nil && ctx.Err() == nil {
 		fmt.Fprintf(os.Stderr, "loki: stream error: %v\n", err)
 		os.Exit(1)
+	}
+}
+
+func handleAuthCLI(configPath string, args []string) {
+	cfg, err := config.Load(configPath)
+	if err != nil {
+		fmt.Fprintf(os.Stderr, "loki: failed to load config: %v\n", err)
+		os.Exit(1)
+	}
+	v, err := auth.OpenVault(filepath.Join(cfg.ConfigDir, "auth.json"), "")
+	if err != nil {
+		fmt.Fprintf(os.Stderr, "loki: failed to open auth vault: %v\n", err)
+		os.Exit(1)
+	}
+	if len(args) == 0 || args[0] == "list" {
+		for _, c := range v.List() {
+			fmt.Printf("%s\t%s\t%s\tupdated=%s\n", c.Provider, c.Profile, c.Type, c.UpdatedAt.Format(time.RFC3339))
+		}
+		return
+	}
+	switch args[0] {
+	case "login":
+		if len(args) < 3 {
+			fmt.Fprintln(os.Stderr, "Usage: loki auth login <provider> <api_key> [profile]")
+			os.Exit(2)
+		}
+		profile := "default"
+		if len(args) >= 4 {
+			profile = args[3]
+		}
+		if err := v.Set(auth.Credential{
+			Provider: args[1],
+			Profile:  profile,
+			Type:     auth.CredentialAPIKey,
+			APIKey:   args[2],
+		}); err != nil {
+			fmt.Fprintf(os.Stderr, "loki: auth login failed: %v\n", err)
+			os.Exit(1)
+		}
+		fmt.Printf("stored credentials for %s (%s)\n", args[1], profile)
+	case "logout":
+		if len(args) < 2 {
+			fmt.Fprintln(os.Stderr, "Usage: loki auth logout <provider> [profile]")
+			os.Exit(2)
+		}
+		profile := "default"
+		if len(args) >= 3 {
+			profile = args[2]
+		}
+		ok, err := v.Delete(args[1], profile)
+		if err != nil {
+			fmt.Fprintf(os.Stderr, "loki: auth logout failed: %v\n", err)
+			os.Exit(1)
+		}
+		if !ok {
+			fmt.Printf("no stored credentials for %s (%s)\n", args[1], profile)
+			return
+		}
+		fmt.Printf("removed credentials for %s (%s)\n", args[1], profile)
+	default:
+		fmt.Fprintln(os.Stderr, "Usage: loki auth <login|list|logout>")
+		os.Exit(2)
+	}
+}
+
+func handleModelsCLI(configPath string, args []string) {
+	cfg, err := config.Load(configPath)
+	if err != nil {
+		fmt.Fprintf(os.Stderr, "loki: failed to load config: %v\n", err)
+		os.Exit(1)
+	}
+	reg := llm.NewDefaultModelRegistry()
+	cachePath := filepath.Join(cfg.LokiDir, "models_cache.json")
+	if data, rerr := os.ReadFile(cachePath); rerr == nil {
+		_, _ = reg.ImportModelsDevJSON(data)
+	}
+
+	if len(args) > 0 && args[0] == "refresh" {
+		src := "https://models.dev/api.json"
+		if len(args) >= 2 {
+			src = args[1]
+		}
+		ctx, cancel := context.WithTimeout(context.Background(), 15*time.Second)
+		defer cancel()
+		n, err := reg.RefreshFromURL(ctx, src, cachePath, nil)
+		if err != nil {
+			fmt.Fprintf(os.Stderr, "loki: models refresh failed: %v\n", err)
+			os.Exit(1)
+		}
+		fmt.Printf("imported %d models into %s\n", n, cachePath)
+		return
+	}
+
+	filter := ""
+	if len(args) >= 2 && args[0] == "list" {
+		filter = args[1]
+	} else if len(args) == 1 && args[0] != "list" {
+		filter = args[0]
+	}
+	for _, m := range reg.List(filter) {
+		fmt.Printf("%s/%s\tctx=%d\tout=%d\tvision=%v\tthinking=%v\tcost=$%.2f/$%.2f\n",
+			m.Provider, m.ID, m.ContextWindow, m.MaxOutputTokens,
+			m.SupportsVision, m.SupportsThinking, m.InputCostPerMTok, m.OutputCostPerMTok)
 	}
 }

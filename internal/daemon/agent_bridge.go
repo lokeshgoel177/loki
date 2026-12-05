@@ -6,8 +6,11 @@ import (
 	"fmt"
 	"log/slog"
 	"os"
+	"path/filepath"
+	"strings"
 
 	"github.com/lokeshgoel177/loki/internal/agent"
+	"github.com/lokeshgoel177/loki/internal/auth"
 	lokictx "github.com/lokeshgoel177/loki/internal/context"
 	"github.com/lokeshgoel177/loki/internal/llm"
 	"github.com/lokeshgoel177/loki/internal/session"
@@ -95,30 +98,173 @@ func (b *providerBridge) StreamChat(ctx context.Context, messages []agent.ChatMe
 }
 
 func selectProviderFromEnv() (llm.Provider, string, error) {
-	modelOverride := os.Getenv("LOKI_MODEL")
+	return selectProvider("")
+}
 
-	if geminiKey := firstNonEmpty(os.Getenv("GEMINI_API_KEY"), os.Getenv("GOOGLE_API_KEY")); geminiKey != "" {
-		p, err := llm.NewGeminiProvider(llm.GeminiConfig{APIKey: geminiKey})
-		if err != nil {
-			return nil, "", err
+type providerCandidate struct {
+	name    string
+	envVars []string
+	defMod  string
+}
+
+var openaiEnvCandidates = []providerCandidate{
+	{name: "openai", envVars: []string{"OPENAI_API_KEY"}, defMod: "gpt-4.1"},
+	{name: "openrouter", envVars: []string{"OPENROUTER_API_KEY"}, defMod: "anthropic/claude-sonnet-4"},
+	{name: "groq", envVars: []string{"GROQ_API_KEY"}, defMod: "llama-3.3-70b-versatile"},
+	{name: "deepseek", envVars: []string{"DEEPSEEK_API_KEY"}, defMod: "deepseek-chat"},
+	{name: "xai", envVars: []string{"XAI_API_KEY"}, defMod: "grok-3"},
+	{name: "together", envVars: []string{"TOGETHER_API_KEY"}, defMod: "meta-llama/Llama-3.3-70B-Instruct-Turbo"},
+	{name: "fireworks", envVars: []string{"FIREWORKS_API_KEY"}, defMod: "accounts/fireworks/models/deepseek-r1"},
+	{name: "mistral", envVars: []string{"MISTRAL_API_KEY"}, defMod: "mistral-large-latest"},
+}
+
+func selectProvider(configDir string) (llm.Provider, string, error) {
+	var vault *auth.Vault
+	if configDir != "" {
+		if v, err := auth.OpenVault(filepath.Join(configDir, "auth.json"), ""); err == nil {
+			vault = v
 		}
-		model := "gemini-2.5-flash"
-		if modelOverride != "" {
-			model = modelOverride
-		}
-		return p, model, nil
 	}
 
-	if anthropicKey := os.Getenv("ANTHROPIC_API_KEY"); anthropicKey != "" {
-		p, err := llm.NewAnthropicProvider(llm.AnthropicConfig{APIKey: anthropicKey})
+	modelOverride := strings.TrimSpace(os.Getenv("LOKI_MODEL"))
+	requestedProvider := ""
+	if idx := strings.Index(modelOverride, "/"); idx > 0 {
+		prefix := strings.ToLower(modelOverride[:idx])
+		switch prefix {
+		case "anthropic", "gemini", "google", "openai", "azure", "openrouter", "groq",
+			"together", "fireworks", "deepseek", "xai", "mistral", "ollama", "vllm", "lmstudio",
+			"bedrock", "vertex":
+			requestedProvider = prefix
+			modelOverride = modelOverride[idx+1:]
+		}
+	}
+
+	tryProvider := func(name string) (llm.Provider, string, bool, error) {
+		switch name {
+		case "gemini", "google":
+			if key := vault.ResolveAPIKey("gemini", "GEMINI_API_KEY", "GOOGLE_API_KEY"); key != "" {
+				p, err := llm.NewGeminiProvider(llm.GeminiConfig{APIKey: key})
+				if err != nil {
+					return nil, "", false, err
+				}
+				m := "gemini-2.5-flash"
+				if modelOverride != "" {
+					m = modelOverride
+				}
+				return p, m, true, nil
+			}
+		case "anthropic":
+			if key := vault.ResolveAPIKey("anthropic", "ANTHROPIC_API_KEY"); key != "" {
+				p, err := llm.NewAnthropicProvider(llm.AnthropicConfig{APIKey: key})
+				if err != nil {
+					return nil, "", false, err
+				}
+				m := defaultModel
+				if modelOverride != "" {
+					m = modelOverride
+				}
+				return p, m, true, nil
+			}
+		case "bedrock":
+			ak := strings.TrimSpace(os.Getenv("AWS_ACCESS_KEY_ID"))
+			sk := strings.TrimSpace(os.Getenv("AWS_SECRET_ACCESS_KEY"))
+			if ak != "" && sk != "" {
+				p, err := llm.NewBedrockProvider(llm.BedrockConfig{
+					Region:          firstNonEmpty(os.Getenv("AWS_REGION"), os.Getenv("AWS_DEFAULT_REGION"), "us-east-1"),
+					AccessKeyID:     ak,
+					SecretAccessKey: sk,
+					SessionToken:    os.Getenv("AWS_SESSION_TOKEN"),
+				})
+				if err != nil {
+					return nil, "", false, err
+				}
+				m := "anthropic.claude-sonnet-4-20250514-v1:0"
+				if modelOverride != "" {
+					m = modelOverride
+				}
+				return p, m, true, nil
+			}
+		case "vertex":
+			proj := strings.TrimSpace(os.Getenv("GOOGLE_CLOUD_PROJECT"))
+			tok := vault.ResolveAPIKey("vertex", "VERTEX_ACCESS_TOKEN", "GOOGLE_OAUTH_ACCESS_TOKEN")
+			if proj != "" && tok != "" {
+				p, err := llm.NewVertexProvider(llm.VertexConfig{
+					ProjectID:   proj,
+					Location:    firstNonEmpty(os.Getenv("GOOGLE_CLOUD_LOCATION"), "us-central1"),
+					AccessToken: tok,
+				})
+				if err != nil {
+					return nil, "", false, err
+				}
+				m := "gemini-2.5-flash"
+				if modelOverride != "" {
+					m = modelOverride
+				}
+				return p, m, true, nil
+			}
+		case "ollama":
+			host := strings.TrimSpace(os.Getenv("OLLAMA_HOST"))
+			if host != "" || requestedProvider == "ollama" {
+				baseURL := host
+				if baseURL != "" && !strings.HasSuffix(baseURL, "/v1") {
+					baseURL = strings.TrimRight(baseURL, "/") + "/v1"
+				}
+				p, err := llm.NewOpenAICompatibleProvider(llm.OpenAIConfig{
+					Dialect: "ollama",
+					BaseURL: baseURL,
+				})
+				if err != nil {
+					return nil, "", false, err
+				}
+				m := "qwen2.5-coder:7b"
+				if modelOverride != "" {
+					m = modelOverride
+				}
+				return p, m, true, nil
+			}
+		default:
+			for _, cand := range openaiEnvCandidates {
+				if cand.name != name {
+					continue
+				}
+				if key := vault.ResolveAPIKey(cand.name, cand.envVars...); key != "" {
+					p, err := llm.NewOpenAICompatibleProvider(llm.OpenAIConfig{
+						Dialect: cand.name,
+						APIKey:  key,
+					})
+					if err != nil {
+						return nil, "", false, err
+					}
+					m := cand.defMod
+					if modelOverride != "" {
+						m = modelOverride
+					}
+					return p, m, true, nil
+				}
+			}
+		}
+		return nil, "", false, nil
+	}
+
+	if requestedProvider != "" {
+		p, m, ok, err := tryProvider(requestedProvider)
 		if err != nil {
 			return nil, "", err
 		}
-		model := defaultModel
-		if modelOverride != "" {
-			model = modelOverride
+		if ok {
+			return p, m, nil
 		}
-		return p, model, nil
+	}
+
+	order := []string{"gemini", "anthropic", "openai", "openrouter", "groq", "deepseek", "xai", "together", "fireworks", "mistral", "bedrock", "vertex", "ollama"}
+	for _, name := range order {
+		p, m, ok, err := tryProvider(name)
+		if err != nil {
+			return nil, "", err
+		}
+		if ok {
+			return p, m, nil
+		}
 	}
 
 	return nil, "", nil
@@ -138,7 +284,11 @@ func (s *Server) runSessionPrompt(sess *session.Session, prompt string) {
 	go func() {
 		defer s.wg.Done()
 
-		provider, model, err := selectProviderFromEnv()
+		configDir := ""
+		if s.cfg != nil {
+			configDir = s.cfg.ConfigDir
+		}
+		provider, model, err := selectProvider(configDir)
 		if err != nil {
 			slog.Error("failed to initialize LLM provider", "session_id", sess.ID, "error", err)
 			_, _ = s.broker.Publish(fmt.Sprintf("session.%s.session.failed", sess.ID), sess.ID, map[string]any{

@@ -459,16 +459,16 @@ The roadmap is strictly guided by the architectural invariants defined in `docs/
 
 #### Milestone 6.1: Universal Provider Adapters, Credential Vault & Model Registry
 
-- [ ] Implement `OpenAICompatibleProvider` (`internal/llm/openai.go`):
+- [x] Implement `OpenAICompatibleProvider` (`internal/llm/openai.go`):
   - Support both **OpenAI Responses API** (native reasoning summaries & stateful items) and **Chat Completions SSE API** (`stream_options: {"include_usage": true}`).
   - Preconfigured dialect profiles via base URL & header templates: OpenAI, Azure OpenAI, OpenRouter, Groq, Together, Fireworks, DeepSeek, xAI, Mistral, Ollama (with live `/api/tags` local model auto-discovery), vLLM, and LM Studio.
-- [ ] Implement enterprise cloud adapters (`internal/llm/bedrock.go`, `internal/llm/vertex.go`):
+- [x] Implement enterprise cloud adapters (`internal/llm/bedrock.go`, `internal/llm/vertex.go`):
   - AWS Bedrock Converse Stream API using AWS SDK/SigV4 credential chain (`AWS_PROFILE`, STS, SSO).
   - Google Vertex AI Gemini & Anthropic-on-Vertex endpoints using Application Default Credentials (ADC).
-- [ ] Implement encrypted credential vault & auth CLI (`internal/auth`):
+- [x] Implement encrypted credential vault & auth CLI (`internal/auth`):
   - Store API keys and OAuth tokens in OS keychain (`keyring` / Windows Credential Manager / macOS Keychain / Secret Service) with encrypted file fallback (`~/.config/loki/auth.json`, mode `0600`).
   - Support multi-profile credentials and interactive login flows (`loki auth login`, `loki auth list`, `loki auth logout`, `/connect` TUI modal).
-- [ ] Implement offline-first Model Registry (`internal/llm/registry.go`):
+- [x] Implement offline-first Model Registry (`internal/llm/registry.go`):
   - Embedded default catalog + optional `loki models refresh` sync from `models.dev`-compatible JSON schema; zero background daemon heap overhead when querying inactive models.
   - Track model capabilities (`supports_tools`, `supports_vision`, `supports_thinking`, `supports_prompt_cache`, `context_window`, `max_output_tokens`, `input_cost_per_mtok`, `output_cost_per_mtok`, `cache_read_cost_per_mtok`).
   - Support provider/model failover chains and `LOKI_MODEL` / per-agent overrides (`provider/model-id`).
