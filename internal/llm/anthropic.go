@@ -53,7 +53,7 @@ func NewAnthropicProvider(cfg AnthropicConfig) (*AnthropicProvider, error) {
 	}
 	client := cfg.HTTPClient
 	if client == nil {
-		client = &http.Client{}
+		client = NewPooledHTTPClient()
 	}
 	maxRetries := cfg.MaxRetries
 	if maxRetries < 0 {

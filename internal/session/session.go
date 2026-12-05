@@ -40,6 +40,8 @@ type Session struct {
 	broker     *events.EventBroker
 	inbox      chan *protocol.MessageEnvelope
 	lastActive time.Time
+	history    []any
+	evicted    bool
 }
 
 // newUUID generates a standard RFC 4122 v4 UUID without external dependencies.
@@ -163,4 +165,46 @@ func (s *Session) LastActive() time.Time {
 	s.mu.RLock()
 	defer s.mu.RUnlock()
 	return s.lastActive
+}
+
+// SetHistory caches conversation messages in heap memory and marks the session non-evicted.
+func (s *Session) SetHistory(msgs []any) {
+	s.mu.Lock()
+	defer s.mu.Unlock()
+	s.history = msgs
+	s.evicted = false
+	s.lastActive = time.Now().UTC()
+}
+
+// History returns the cached in-memory message slice (nil if evicted).
+func (s *Session) History() []any {
+	s.mu.RLock()
+	defer s.mu.RUnlock()
+	return s.history
+}
+
+// EvictHeap releases cached message arrays from heap memory for idle sessions.
+func (s *Session) EvictHeap() bool {
+	s.mu.Lock()
+	defer s.mu.Unlock()
+	if s.State != StateIdle && s.State != StateCreated {
+		return false
+	}
+	s.history = nil
+	s.evicted = true
+	return true
+}
+
+// IsEvicted reports whether the session's message history has been evicted from heap.
+func (s *Session) IsEvicted() bool {
+	s.mu.RLock()
+	defer s.mu.RUnlock()
+	return s.evicted
+}
+
+// SetLastActiveForTest overrides lastActive (used in eviction tests).
+func (s *Session) SetLastActiveForTest(t time.Time) {
+	s.mu.Lock()
+	defer s.mu.Unlock()
+	s.lastActive = t
 }

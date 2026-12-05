@@ -1,8 +1,10 @@
 package session
 
 import (
+	"context"
 	"fmt"
 	"sync"
+	"time"
 
 	"github.com/lokeshgoel177/loki/internal/events"
 )
@@ -87,4 +89,56 @@ func (m *Manager) Count() int {
 	m.mu.RLock()
 	defer m.mu.RUnlock()
 	return len(m.sessions)
+}
+
+// EvictIdle evicts in-memory message arrays and ring buffers for sessions that
+// have been idle for at least idleTimeout. Returns the number of evicted sessions.
+func (m *Manager) EvictIdle(idleTimeout time.Duration) int {
+	if idleTimeout <= 0 {
+		idleTimeout = 30 * time.Minute
+	}
+	now := time.Now().UTC()
+
+	m.mu.RLock()
+	candidates := make([]*Session, 0, len(m.sessions))
+	for _, sess := range m.sessions {
+		candidates = append(candidates, sess)
+	}
+	m.mu.RUnlock()
+
+	evicted := 0
+	for _, sess := range candidates {
+		if sess.IsEvicted() {
+			continue
+		}
+		if now.Sub(sess.LastActive()) < idleTimeout {
+			continue
+		}
+		if sess.EvictHeap() {
+			if m.broker != nil {
+				m.broker.RemoveSessionBuffer(sess.ID)
+			}
+			evicted++
+		}
+	}
+	return evicted
+}
+
+// StartEvictionLoop periodically calls EvictIdle until ctx is cancelled.
+func (m *Manager) StartEvictionLoop(ctx context.Context, interval, idleTimeout time.Duration) {
+	if interval <= 0 {
+		interval = 1 * time.Minute
+	}
+	ticker := time.NewTicker(interval)
+	go func() {
+		defer ticker.Stop()
+		for {
+			select {
+			case <-ctx.Done():
+				return
+			case <-ticker.C:
+				m.EvictIdle(idleTimeout)
+			}
+		}
+	}()
 }

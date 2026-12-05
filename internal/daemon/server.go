@@ -107,7 +107,10 @@ func (s *Server) Start() error {
 	s.running = true
 	slog.Info("agentd started", "pid", os.Getpid(), "address", s.cfg.SocketPath)
 
-	// 4. Start accept loop
+	// 5. Start background idle session eviction loop
+	s.sessions.StartEvictionLoop(s.ctx, time.Minute, s.cfg.IdleTimeout.Duration())
+
+	// 6. Start accept loop
 	s.wg.Add(1)
 	go s.acceptLoop()
 

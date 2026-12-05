@@ -265,9 +265,9 @@ The roadmap is strictly guided by the architectural invariants defined in `docs/
 
 #### Milestone 2.3: Centralized Resource Pooling & Memory Management
 
-- [ ] Shared LLM Connection Pooling (`internal/llm`):
+- [x] Shared LLM Connection Pooling (`internal/llm`):
   - Shared HTTP transport with connection pooling and keep-alive optimization.
-- [ ] Session Memory Eviction:
+- [x] Session Memory Eviction:
   - Inactive session eviction: Sessions idle for >30 minutes have message arrays evicted from heap; rehydrated on demand from SQLite when a client attaches.
   - Memory bounds verification ensuring idle daemon stays strictly under 20MB RSS.
 
