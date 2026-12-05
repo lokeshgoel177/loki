@@ -372,27 +372,27 @@ The roadmap is strictly guided by the architectural invariants defined in `docs/
 
 #### Milestone 5.1: Performance Profiling & Optimization
 
-- [ ] Target verification:
+- [x] Target verification:
   - Daemon idle footprint: **< 20MB RSS**.
   - Daemon active footprint (1 session): **< 50MB RSS**.
   - Thin CLI client idle footprint: **< 10MB RSS**.
   - IPC round-trip latency: **< 1 millisecond**.
-- [ ] Verification of spawn-and-die model: Confirm search tools (`GrepTool`, `GlobTool`) leave 0 residual heap bytes upon termination.
-- [ ] Profile goroutine allocations using `net/http/pprof` and automated 24-hour soak benchmark tests.
+- [x] Verification of spawn-and-die model: Confirm search tools (`GrepTool`, `GlobTool`) leave 0 residual heap bytes upon termination.
+- [x] Profile goroutine allocations using `net/http/pprof` and automated 24-hour soak benchmark tests.
 
 #### Milestone 5.2: Compact Wire Protocol Evaluation (Optional)
 
-- [ ] Benchmark framed JSON vs. Protocol Buffers / FlatBuffers:
+- [x] Benchmark framed JSON vs. Protocol Buffers / FlatBuffers:
   - If JSON marshaling overhead becomes a bottleneck under high event streaming volume, introduce Protobuf v2 wire protocol with handshake version negotiation.
 
 #### Milestone 5.3: OS Service Integration & Distribution
 
-- [ ] Service installation commands:
+- [x] Service installation commands:
   - `loki service install` / `uninstall`:
     - Linux: `systemd` user service (`~/.config/systemd/user/agentd.service`).
     - macOS: `launchd` user agent (`~/Library/LaunchAgents/com.loki.agentd.plist`).
     - Windows: Windows Background Service or Startup Task.
-- [ ] Cross-platform release packaging via GoReleaser:
+- [x] Cross-platform release packaging via GoReleaser:
   - Binaries for Linux (`amd64`, `arm64`), macOS (`darwin/amd64`, `darwin/arm64`), Windows (`windows/amd64`, `windows/arm64`).
   - Package registries: Homebrew tap, Scoop bucket, Arch AUR, Debian `.deb`, RPM `.rpm`.
 

@@ -7,6 +7,7 @@ import (
 	"fmt"
 	"os"
 	"os/signal"
+	"path/filepath"
 	"strings"
 	"syscall"
 	"time"
@@ -14,6 +15,7 @@ import (
 	tea "github.com/charmbracelet/bubbletea"
 	"github.com/lokeshgoel177/loki/internal/client"
 	"github.com/lokeshgoel177/loki/internal/config"
+	"github.com/lokeshgoel177/loki/internal/service"
 	"github.com/lokeshgoel177/loki/internal/tui"
 )
 
@@ -26,8 +28,38 @@ func main() {
 
 	args := flag.Args()
 	if len(args) == 0 && !*newSession && *sessionID == "" {
-		fmt.Fprintln(os.Stderr, "Usage: loki [--new] [--session <id>] [--config <path>] [prompt | sessions | attach <id> | kill <id> | logs <id> | compact | status]")
+		fmt.Fprintln(os.Stderr, "Usage: loki [--new] [--session <id>] [--config <path>] [prompt | sessions | attach <id> | kill <id> | logs <id> | compact | status | tui | service <install|uninstall>]")
 		os.Exit(2)
+	}
+
+	if len(args) > 0 && args[0] == "service" {
+		if len(args) < 2 {
+			fmt.Fprintln(os.Stderr, "Usage: loki service <install|uninstall>")
+			os.Exit(2)
+		}
+		switch args[1] {
+		case "install":
+			exe, _ := os.Executable()
+			daemonBin := filepath.Join(filepath.Dir(exe), "agentd")
+			target, err := service.Install(daemonBin)
+			if err != nil {
+				fmt.Fprintf(os.Stderr, "loki: service install failed: %v\n", err)
+				os.Exit(1)
+			}
+			fmt.Printf("installed service definition at %s\n", target)
+			return
+		case "uninstall":
+			target, err := service.Uninstall()
+			if err != nil {
+				fmt.Fprintf(os.Stderr, "loki: service uninstall failed: %v\n", err)
+				os.Exit(1)
+			}
+			fmt.Printf("removed service definition %s\n", target)
+			return
+		default:
+			fmt.Fprintln(os.Stderr, "Usage: loki service <install|uninstall>")
+			os.Exit(2)
+		}
 	}
 
 	cfg, err := config.Load(*configPath)

@@ -1,0 +1,60 @@
+version: 2
+
+project_name: loki
+
+builds:
+  - id: agentd
+    main: ./cmd/agentd
+    binary: agentd
+    env:
+      - CGO_ENABLED=0
+    goos:
+      - linux
+      - darwin
+      - windows
+    goarch:
+      - amd64
+      - arm64
+
+  - id: loki
+    main: ./cmd/loki
+    binary: loki
+    env:
+      - CGO_ENABLED=0
+    goos:
+      - linux
+      - darwin
+      - windows
+    goarch:
+      - amd64
+      - arm64
+
+archives:
+  - format: tar.gz
+    name_template: "{{ .ProjectName }}_{{ .Version }}_{{ .Os }}_{{ .Arch }}"
+    format_overrides:
+      - goos: windows
+        format: zip
+
+brews:
+  - repository:
+      owner: lokeshgoel177
+      name: homebrew-loki
+    homepage: https://github.com/lokeshgoel177/loki
+    description: Lightweight daemon-first AI coding agent
+
+scoops:
+  - repository:
+      owner: lokeshgoel177
+      name: scoop-loki
+    homepage: https://github.com/lokeshgoel177/loki
+    description: Lightweight daemon-first AI coding agent
+
+nfpms:
+  - package_name: loki
+    vendor: lokeshgoel177
+    homepage: https://github.com/lokeshgoel177/loki
+    description: Lightweight daemon-first AI coding agent
+    formats:
+      - deb
+      - rpm
