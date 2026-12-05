@@ -356,11 +356,11 @@ The roadmap is strictly guided by the architectural invariants defined in `docs/
 
 #### Milestone 4.3: Local Web Dashboard & Remote Gateway
 
-- [ ] Embedded Web Server inside `agentd`:
+- [x] Embedded Web Server inside `agentd`:
   - Lightweight embedded HTTP/WebSocket server.
   - Modern web dashboard (React/Svelte compiled into static Go assets with `embed`).
   - View all daemon sessions, active tool executions, system metrics, and memory usage.
-- [ ] Secure Remote Gateway:
+- [x] Secure Remote Gateway:
   - Optional TLS/mTLS and bearer token authentication for remote connections.
   - Enable attaching to local `agentd` from mobile devices, remote terminals, or cloud workstations over Tailscale or SSH tunnels.
 

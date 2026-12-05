@@ -1,0 +1,52 @@
+<!DOCTYPE html>
+<html lang="en">
+<head>
+  <meta charset="UTF-8" />
+  <meta name="viewport" content="width=device-width, initial-scale=1.0" />
+  <title>Loki Daemon Dashboard</title>
+  <style>
+    body { font-family: system-ui, -apple-system, sans-serif; background: #0f172a; color: #e2e8f0; margin: 0; padding: 24px; }
+    h1 { margin: 0 0 16px; font-size: 1.5rem; color: #38bdf8; }
+    .grid { display: grid; grid-template-columns: repeat(auto-fit, minmax(260px, 1fr)); gap: 16px; margin-bottom: 20px; }
+    .card { background: #1e293b; border: 1px solid #334155; border-radius: 10px; padding: 16px; }
+    .card h2 { margin: 0 0 10px; font-size: 1rem; color: #94a3b8; }
+    pre { background: #020617; padding: 12px; border-radius: 8px; overflow: auto; max-height: 320px; font-size: 0.85rem; }
+  </style>
+</head>
+<body>
+  <h1>Loki agentd Dashboard</h1>
+  <div class="grid">
+    <div class="card">
+      <h2>System Metrics</h2>
+      <pre id="metrics">Loading...</pre>
+    </div>
+    <div class="card">
+      <h2>Active Sessions</h2>
+      <pre id="sessions">Loading...</pre>
+    </div>
+  </div>
+  <div class="card">
+    <h2>Live Event Stream</h2>
+    <pre id="events">Connected...</pre>
+  </div>
+  <script>
+    async function refresh() {
+      const [m, s] = await Promise.all([
+        fetch('/api/metrics').then(r => r.json()),
+        fetch('/api/sessions').then(r => r.json()),
+      ]);
+      document.getElementById('metrics').textContent = JSON.stringify(m, null, 2);
+      document.getElementById('sessions').textContent = JSON.stringify(s, null, 2);
+    }
+    refresh();
+    setInterval(refresh, 3000);
+
+    const es = new EventSource('/api/events');
+    es.onmessage = (e) => {
+      const el = document.getElementById('events');
+      el.textContent += '\n' + e.data;
+      el.scrollTop = el.scrollHeight;
+    };
+  </script>
+</body>
+</html>
