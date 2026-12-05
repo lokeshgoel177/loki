@@ -26,6 +26,7 @@ func main() {
 	newSession := flag.Bool("new", false, "Start a new session")
 	sessionID := flag.String("session", "", "Resume an existing session by ID")
 	focus := flag.String("focus", "", "Focus area for compact command")
+	daysFlag := flag.Int("days", 30, "Lookback window in days for stats command (0 = all time)")
 	flag.Parse()
 
 	args := flag.Args()
@@ -170,6 +171,20 @@ func main() {
 			fmt.Printf("pid=%d uptime=%ds active_sessions=%d clients=%d alloc=%.2fMB sys=%.2fMB\n",
 				st.PID, st.UptimeSeconds, st.ActiveSessions, st.ConnectedClients,
 				float64(st.AllocBytes)/(1024*1024), float64(st.SysBytes)/(1024*1024))
+			return
+
+		case "stats":
+			stats, err := c.GetUsageStats(ctx, *daysFlag)
+			if err != nil {
+				fmt.Fprintf(os.Stderr, "loki: stats failed: %v\n", err)
+				os.Exit(1)
+			}
+			fmt.Printf("Calls: %d | Input: %d | Output: %d | Thinking: %d | CacheRead: %d | Total Cost: $%.4f\n",
+				stats.TotalCalls, stats.InputTokens, stats.OutputTokens, stats.ThinkingTokens, stats.CacheReadTokens, stats.TotalCostUSD)
+			for _, m := range stats.ByModel {
+				fmt.Printf("  %s/%s\tcalls=%d\tin=%d\tout=%d\tthink=%d\tcost=$%.4f\n",
+					m.Provider, m.Model, m.Calls, m.InputTokens, m.OutputTokens, m.ThinkingTokens, m.TotalCostUSD)
+			}
 			return
 
 		case "tui":

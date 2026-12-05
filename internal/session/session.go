@@ -208,3 +208,24 @@ func (s *Session) SetLastActiveForTest(t time.Time) {
 	defer s.mu.Unlock()
 	s.lastActive = t
 }
+
+// SetMetadata safely updates a session metadata key.
+func (s *Session) SetMetadata(key string, val any) {
+	s.mu.Lock()
+	defer s.mu.Unlock()
+	if s.Metadata == nil {
+		s.Metadata = make(map[string]any)
+	}
+	s.Metadata[key] = val
+}
+
+// GetMetadata safely reads a session metadata key.
+func (s *Session) GetMetadata(key string) (any, bool) {
+	s.mu.RLock()
+	defer s.mu.RUnlock()
+	if s.Metadata == nil {
+		return nil, false
+	}
+	v, ok := s.Metadata[key]
+	return v, ok
+}

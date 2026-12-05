@@ -299,6 +299,52 @@ func (c *Client) CompactSession(ctx context.Context, sessionID, focus string) er
 	return err
 }
 
+// UsageModelSummary aggregates token & USD metrics per model.
+type UsageModelSummary struct {
+	Provider        string  `json:"provider"`
+	Model           string  `json:"model"`
+	Calls           int     `json:"calls"`
+	InputTokens     int     `json:"input_tokens"`
+	OutputTokens    int     `json:"output_tokens"`
+	CacheReadTokens int     `json:"cache_read_tokens"`
+	ThinkingTokens  int     `json:"thinking_tokens"`
+	TotalCostUSD    float64 `json:"total_cost_usd"`
+}
+
+// UsageStats reports aggregate token and spend metrics.
+type UsageStats struct {
+	Days            int                 `json:"days"`
+	TotalCalls      int                 `json:"total_calls"`
+	InputTokens     int                 `json:"input_tokens"`
+	OutputTokens    int                 `json:"output_tokens"`
+	CacheReadTokens int                 `json:"cache_read_tokens"`
+	ThinkingTokens  int                 `json:"thinking_tokens"`
+	TotalCostUSD    float64             `json:"total_cost_usd"`
+	ByModel         []UsageModelSummary `json:"by_model"`
+}
+
+// GetUsageStats queries daemon SQLite token and cost statistics for the past N days (0 = all time).
+func (c *Client) GetUsageStats(ctx context.Context, days int) (*UsageStats, error) {
+	res, err := c.Call(ctx, "usage.stats", map[string]int{"days": days})
+	if err != nil {
+		return nil, err
+	}
+	var out UsageStats
+	if err := json.Unmarshal(res, &out); err != nil {
+		return nil, err
+	}
+	return &out, nil
+}
+
+// SetThinkingLevel updates a session's extended reasoning effort level.
+func (c *Client) SetThinkingLevel(ctx context.Context, sessionID, level string) error {
+	_, err := c.Call(ctx, "session.set_thinking", map[string]string{
+		"session_id": sessionID,
+		"level":      level,
+	})
+	return err
+}
+
 // DaemonStatus queries daemon uptime, active sessions, and memory consumption.
 func (c *Client) DaemonStatus(ctx context.Context) (*DaemonStatusInfo, error) {
 	res, err := c.Call(ctx, "daemon.status", nil)

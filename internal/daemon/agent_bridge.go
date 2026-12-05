@@ -8,10 +8,12 @@ import (
 	"os"
 	"path/filepath"
 	"strings"
+	"sync/atomic"
 
 	"github.com/lokeshgoel177/loki/internal/agent"
 	"github.com/lokeshgoel177/loki/internal/auth"
 	lokictx "github.com/lokeshgoel177/loki/internal/context"
+	"github.com/lokeshgoel177/loki/internal/events"
 	"github.com/lokeshgoel177/loki/internal/llm"
 	"github.com/lokeshgoel177/loki/internal/session"
 	"github.com/lokeshgoel177/loki/internal/store"
@@ -20,11 +22,17 @@ import (
 
 const defaultModel = "claude-sonnet-4-20250514"
 
-// providerBridge adapts llm.Provider to agent.LLMProvider.
+// providerBridge adapts llm.Provider to agent.LLMProvider and records token/cost telemetry.
 type providerBridge struct {
-	provider llm.Provider
-	model    string
-	agentsMD string
+	provider      llm.Provider
+	providerName  string
+	model         string
+	thinkingLevel llm.ThinkingLevel
+	agentsMD      string
+	sessionID     string
+	broker        *events.EventBroker
+	store         *store.Store
+	registry      *llm.ModelRegistry
 }
 
 func (b *providerBridge) StreamChat(ctx context.Context, messages []agent.ChatMessage, defs []agent.ToolDefinition) (<-chan agent.StreamChunk, error) {
@@ -59,11 +67,12 @@ func (b *providerBridge) StreamChat(ctx context.Context, messages []agent.ChatMe
 	}
 
 	ch, err := b.provider.StreamChat(ctx, llm.ChatRequest{
-		Model:        b.model,
-		SystemPrompt: "You are Loki, a helpful coding assistant.",
-		AgentsMD:     b.agentsMD,
-		Tools:        llmTools,
-		Messages:     llmMsgs,
+		Model:         b.model,
+		SystemPrompt:  "You are Loki, a helpful coding assistant.",
+		AgentsMD:      b.agentsMD,
+		Tools:         llmTools,
+		Messages:      llmMsgs,
+		ThinkingLevel: b.thinkingLevel,
 	})
 	if err != nil {
 		return nil, err
@@ -72,10 +81,28 @@ func (b *providerBridge) StreamChat(ctx context.Context, messages []agent.ChatMe
 	out := make(chan agent.StreamChunk, 32)
 	go func() {
 		defer close(out)
+		var latestUsage *llm.TokenUsage
 		for chunk := range ch {
 			switch chunk.Type {
 			case llm.ChunkTextDelta:
 				out <- agent.StreamChunk{Type: "text_delta", DeltaText: chunk.DeltaText}
+			case llm.ChunkThinkingDelta:
+				out <- agent.StreamChunk{Type: "thinking_delta", DeltaThinking: chunk.DeltaThinking}
+			case llm.ChunkUsage:
+				if chunk.Usage != nil {
+					u := *chunk.Usage
+					latestUsage = &u
+					out <- agent.StreamChunk{
+						Type: "usage",
+						Usage: &agent.TokenUsage{
+							InputTokens:              u.InputTokens,
+							OutputTokens:             u.OutputTokens,
+							ThinkingTokens:           u.ThinkingTokens,
+							CacheCreationInputTokens: u.CacheCreationInputTokens,
+							CacheReadInputTokens:     u.CacheReadInputTokens,
+						},
+					}
+				}
 			case llm.ChunkToolUse:
 				if chunk.ToolCall != nil {
 					out <- agent.StreamChunk{
@@ -88,6 +115,9 @@ func (b *providerBridge) StreamChat(ctx context.Context, messages []agent.ChatMe
 					}
 				}
 			case llm.ChunkStop:
+				if latestUsage != nil {
+					b.recordUsage(*latestUsage)
+				}
 				out <- agent.StreamChunk{Type: "stop", StopReason: chunk.StopReason}
 			case llm.ChunkError:
 				out <- agent.StreamChunk{Error: chunk.Err}
@@ -95,6 +125,46 @@ func (b *providerBridge) StreamChat(ctx context.Context, messages []agent.ChatMe
 		}
 	}()
 	return out, nil
+}
+
+var usageSeq atomic.Uint64
+
+func (b *providerBridge) recordUsage(u llm.TokenUsage) {
+	reg := b.registry
+	if reg == nil {
+		reg = llm.NewDefaultModelRegistry()
+	}
+	ref := b.model
+	if b.providerName != "" && !strings.Contains(ref, "/") {
+		ref = b.providerName + "/" + b.model
+	}
+	costUSD := reg.EstimateCostUSD(ref, u)
+
+	if b.store != nil && b.sessionID != "" {
+		_ = b.store.RecordUsage(context.Background(), store.UsageRecord{
+			ID:               fmt.Sprintf("use-%s-%d", b.sessionID, usageSeq.Add(1)),
+			SessionID:        b.sessionID,
+			Provider:         b.providerName,
+			Model:            b.model,
+			InputTokens:      u.InputTokens,
+			OutputTokens:     u.OutputTokens,
+			CacheReadTokens:  u.CacheReadInputTokens,
+			CacheWriteTokens: u.CacheCreationInputTokens,
+			ThinkingTokens:   u.ThinkingTokens,
+			CostUSD:          costUSD,
+		})
+	}
+	if b.broker != nil && b.sessionID != "" {
+		_, _ = b.broker.Publish(fmt.Sprintf("session.%s.usage.updated", b.sessionID), b.sessionID, map[string]any{
+			"session_id":      b.sessionID,
+			"model":           b.model,
+			"input_tokens":    u.InputTokens,
+			"output_tokens":   u.OutputTokens,
+			"thinking_tokens": u.ThinkingTokens,
+			"cache_read":      u.CacheReadInputTokens,
+			"cost_usd":        costUSD,
+		})
+	}
 }
 
 func selectProviderFromEnv() (llm.Provider, string, error) {
@@ -313,10 +383,21 @@ func (s *Server) runSessionPrompt(sess *session.Session, prompt string) {
 
 		agentsMD, _, _ := lokictx.LoadAgentsMD(sess.WorkingDir, sess.WorkingDir, s.cfg.ConfigDir)
 		reg := tools.NewDefaultRegistry(sess.WorkingDir)
+		thinkingLevel := llm.ThinkingLevel(strings.TrimSpace(os.Getenv("LOKI_THINKING_LEVEL")))
+		if rawTL, ok := sess.GetMetadata("thinking_level"); ok {
+			if tl, ok := rawTL.(string); ok && tl != "" {
+				thinkingLevel = llm.ThinkingLevel(tl)
+			}
+		}
 		bridge := &providerBridge{
-			provider: provider,
-			model:    model,
-			agentsMD: agentsMD,
+			provider:      provider,
+			model:         model,
+			thinkingLevel: thinkingLevel,
+			agentsMD:      agentsMD,
+			sessionID:     sess.ID,
+			broker:        s.broker,
+			store:         s.store,
+			registry:      llm.NewDefaultModelRegistry(),
 		}
 		eng := agent.NewEngine(bridge, reg, s.broker, reg.Definitions())
 

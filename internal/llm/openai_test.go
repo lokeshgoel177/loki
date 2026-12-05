@@ -134,3 +134,43 @@ func TestOpenAIResponsesAPI_StreamAndOllamaDiscovery(t *testing.T) {
 		t.Fatalf("DiscoverOllamaModels = %v, err=%v", models, err)
 	}
 }
+
+func TestOpenAIChat_ThinkingDeltaAndReasoningEffort(t *testing.T) {
+	srv := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
+		var body map[string]any
+		_ = json.NewDecoder(r.Body).Decode(&body)
+		if body["reasoning_effort"] != "high" {
+			t.Errorf("reasoning_effort = %v, want high", body["reasoning_effort"])
+		}
+		w.Header().Set("Content-Type", "text/event-stream")
+		fmt.Fprint(w, "data: {\"choices\":[{\"delta\":{\"reasoning_content\":\"Step 1: inspect\"}}]}\n\n")
+		fmt.Fprint(w, "data: {\"choices\":[{\"delta\":{\"content\":\"Answer\"},\"finish_reason\":\"stop\"}]}\n\n")
+		fmt.Fprint(w, "data: [DONE]\n\n")
+	}))
+	defer srv.Close()
+
+	p, err := NewOpenAICompatibleProvider(OpenAIConfig{Dialect: "deepseek", APIKey: "sk-ds", BaseURL: srv.URL})
+	if err != nil {
+		t.Fatal(err)
+	}
+	ch, err := p.StreamChat(context.Background(), ChatRequest{
+		Model:         "deepseek-reasoner",
+		ThinkingLevel: ThinkingHigh,
+		Messages:      []Message{{Role: RoleUser, Content: []ContentBlock{{Type: "text", Text: "solve"}}}},
+	})
+	if err != nil {
+		t.Fatal(err)
+	}
+	var think, text string
+	for c := range ch {
+		if c.Type == ChunkThinkingDelta {
+			think += c.DeltaThinking
+		}
+		if c.Type == ChunkTextDelta {
+			text += c.DeltaText
+		}
+	}
+	if think != "Step 1: inspect" || text != "Answer" {
+		t.Fatalf("think=%q text=%q", think, text)
+	}
+}

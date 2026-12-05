@@ -301,12 +301,13 @@ type oaiStreamOptions struct {
 }
 
 type oaiChatRequest struct {
-	Model         string            `json:"model"`
-	Messages      []oaiMessage      `json:"messages"`
-	Tools         []oaiTool         `json:"tools,omitempty"`
-	MaxTokens     int               `json:"max_tokens,omitempty"`
-	Stream        bool              `json:"stream"`
-	StreamOptions *oaiStreamOptions `json:"stream_options,omitempty"`
+	Model           string            `json:"model"`
+	Messages        []oaiMessage      `json:"messages"`
+	Tools           []oaiTool         `json:"tools,omitempty"`
+	MaxTokens       int               `json:"max_tokens,omitempty"`
+	ReasoningEffort string            `json:"reasoning_effort,omitempty"`
+	Stream          bool              `json:"stream"`
+	StreamOptions   *oaiStreamOptions `json:"stream_options,omitempty"`
 }
 
 func (p *OpenAICompatibleProvider) buildChatPayload(model string, req ChatRequest) ([]byte, error) {
@@ -391,11 +392,12 @@ func (p *OpenAICompatibleProvider) buildChatPayload(model string, req ChatReques
 	}
 
 	body := oaiChatRequest{
-		Model:     model,
-		Messages:  msgs,
-		Tools:     tools,
-		MaxTokens: req.MaxTokens,
-		Stream:    true,
+		Model:           model,
+		Messages:        msgs,
+		Tools:           tools,
+		MaxTokens:       req.MaxTokens,
+		ReasoningEffort: req.ThinkingLevel.ReasoningEffort(),
+		Stream:          true,
 	}
 	if p.spec.SupportsStreamUsage {
 		body.StreamOptions = &oaiStreamOptions{IncludeUsage: true}
@@ -471,14 +473,18 @@ func (p *OpenAICompatibleProvider) buildResponsesPayload(model string, req ChatR
 	if req.MaxTokens > 0 {
 		body["max_output_tokens"] = req.MaxTokens
 	}
+	if effort := req.ThinkingLevel.ReasoningEffort(); effort != "" {
+		body["reasoning"] = map[string]any{"effort": effort}
+	}
 	return json.Marshal(body)
 }
 
 type oaiStreamFrame struct {
 	Choices []struct {
 		Delta struct {
-			Content   string        `json:"content"`
-			ToolCalls []oaiToolCall `json:"tool_calls"`
+			Content          string        `json:"content"`
+			ReasoningContent string        `json:"reasoning_content"`
+			ToolCalls        []oaiToolCall `json:"tool_calls"`
 		} `json:"delta"`
 		FinishReason string `json:"finish_reason"`
 	} `json:"choices"`
@@ -586,6 +592,11 @@ func (p *OpenAICompatibleProvider) consumeChatSSE(ctx context.Context, body io.R
 		}
 		if len(frame.Choices) > 0 {
 			ch := frame.Choices[0]
+			if ch.Delta.ReasoningContent != "" {
+				if !emit(StreamChunk{Type: ChunkThinkingDelta, DeltaThinking: ch.Delta.ReasoningContent}) {
+					return false
+				}
+			}
 			if ch.Delta.Content != "" {
 				if !emit(StreamChunk{Type: ChunkTextDelta, DeltaText: ch.Delta.Content}) {
 					return false
@@ -718,6 +729,10 @@ func (p *OpenAICompatibleProvider) consumeResponsesSSE(ctx context.Context, body
 		switch ev {
 		case "response.output_text.delta":
 			if obj.Delta != "" && !emit(StreamChunk{Type: ChunkTextDelta, DeltaText: obj.Delta}) {
+				return false
+			}
+		case "response.reasoning_summary_text.delta", "response.reasoning_text.delta":
+			if obj.Delta != "" && !emit(StreamChunk{Type: ChunkThinkingDelta, DeltaThinking: obj.Delta}) {
 				return false
 			}
 		case "response.output_item.done":

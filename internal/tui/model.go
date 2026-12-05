@@ -48,9 +48,12 @@ type StreamClosedMsg struct{}
 
 // Model is the Bubble Tea TUI workspace model.
 type Model struct {
-	client    *client.Client
-	sessionID string
-	modelName string
+	client        *client.Client
+	sessionID     string
+	modelName     string
+	thinkingLevel string
+	totalTokens   int
+	totalCostUSD  float64
 
 	width  int
 	height int
@@ -85,10 +88,11 @@ func NewModel(c *client.Client, sessionID string) Model {
 	toolsVP := viewport.New(40, 20)
 
 	return Model{
-		client:    c,
-		sessionID: sessionID,
-		modelName: "claude-sonnet-4-20250514",
-		chatVP:    chatVP,
+		client:        c,
+		sessionID:     sessionID,
+		modelName:     "claude-sonnet-4-20250514",
+		thinkingLevel: "off",
+		chatVP:        chatVP,
 		toolsVP:   toolsVP,
 		input:     ti,
 		paletteItems: []PaletteItem{
@@ -188,6 +192,21 @@ func (m Model) Update(msg tea.Msg) (tea.Model, tea.Cmd) {
 		case "ctrl+p":
 			m.showPalette = true
 			m.paletteIdx = 0
+			return m, nil
+		case "shift+tab":
+			levels := []string{"off", "low", "medium", "high"}
+			next := "low"
+			for i, l := range levels {
+				if l == m.thinkingLevel {
+					next = levels[(i+1)%len(levels)]
+					break
+				}
+			}
+			m.thinkingLevel = next
+			if m.client != nil && m.sessionID != "" {
+				_ = m.client.SetThinkingLevel(context.Background(), m.sessionID, next)
+			}
+			m.AppendChatLine("[system] thinking level -> " + next)
 			return m, nil
 		case "tab":
 			if m.focus == paneChat {
@@ -298,6 +317,22 @@ func (m *Model) handleDaemonEvent(env *protocol.MessageEnvelope) {
 	}
 
 	switch env.Method {
+	case "thinking.delta":
+		if d, ok := payload["delta"].(string); ok {
+			if len(m.chatLines) == 0 || !strings.HasPrefix(m.chatLines[len(m.chatLines)-1], "[thinking] ") {
+				m.chatLines = append(m.chatLines, "[thinking] "+d)
+			} else {
+				m.chatLines[len(m.chatLines)-1] += d
+			}
+			m.chatVP.SetContent(strings.Join(m.chatLines, "\n"))
+			m.chatVP.GotoBottom()
+		}
+	case "usage.updated":
+		inTok, _ := payload["input_tokens"].(float64)
+		outTok, _ := payload["output_tokens"].(float64)
+		cost, _ := payload["cost_usd"].(float64)
+		m.totalTokens += int(inTok) + int(outTok)
+		m.totalCostUSD += cost
 	case "message.delta":
 		if d, ok := payload["delta"].(string); ok {
 			if len(m.chatLines) == 0 || strings.HasPrefix(m.chatLines[len(m.chatLines)-1], "You: ") || strings.HasPrefix(m.chatLines[len(m.chatLines)-1], "[") {
@@ -413,8 +448,8 @@ func (m Model) View() string {
 		split = lipgloss.JoinVertical(lipgloss.Left, split, modalStyle.Render(strings.Join(rows, "\n")))
 	}
 
-	status := statusBarStyle.Render(fmt.Sprintf(" session=%s | model=%s | scroll=%.0f%% ",
-		m.sessionID, m.modelName, m.chatVP.ScrollPercent()*100))
+	status := statusBarStyle.Render(fmt.Sprintf(" session=%s | model=%s | think=%s | tok=%d | $%.4f | scroll=%.0f%% ",
+		m.sessionID, m.modelName, m.thinkingLevel, m.totalTokens, m.totalCostUSD, m.chatVP.ScrollPercent()*100))
 
 	return lipgloss.JoinVertical(lipgloss.Left, split, m.input.View(), status)
 }

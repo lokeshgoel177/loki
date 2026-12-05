@@ -481,6 +481,37 @@ func (s *Server) dispatchEnvelope(fc *protocol.FramedConn, env *protocol.Message
 		})
 		return writeResult(map[string]string{"status": "cancelled"})
 
+	case "session.set_thinking":
+		var params struct {
+			SessionID string `json:"session_id"`
+			Level     string `json:"level"`
+		}
+		if err := json.Unmarshal(env.Params, &params); err != nil || params.SessionID == "" {
+			return writeErr(protocol.ErrCodeInvalidParams, "session_id is required")
+		}
+		sess, ok := s.sessions.Get(params.SessionID)
+		if !ok {
+			return writeErr(protocol.ErrCodeInvalidParams, "session not found")
+		}
+		sess.SetMetadata("thinking_level", params.Level)
+		return writeResult(map[string]string{"status": "ok", "thinking_level": params.Level})
+
+	case "usage.stats":
+		var params struct {
+			Days int `json:"days"`
+		}
+		if len(env.Params) > 0 {
+			_ = json.Unmarshal(env.Params, &params)
+		}
+		if s.store == nil {
+			return writeResult(&store.UsageStats{Days: params.Days})
+		}
+		stats, err := s.store.GetUsageStats(s.ctx, params.Days)
+		if err != nil {
+			return writeErr(protocol.ErrCodeInternalError, err.Error())
+		}
+		return writeResult(stats)
+
 	default:
 		return writeErr(protocol.ErrCodeMethodNotFound, "method not found: "+env.Method)
 	}

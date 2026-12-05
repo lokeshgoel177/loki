@@ -73,6 +73,45 @@ type CompactionRecord struct {
 	CreatedAt time.Time
 }
 
+// UsageRecord stores token and USD spend metrics for a single LLM call or turn.
+type UsageRecord struct {
+	ID              string
+	SessionID       string
+	Provider        string
+	Model           string
+	InputTokens     int
+	OutputTokens    int
+	CacheReadTokens int
+	CacheWriteTokens int
+	ThinkingTokens  int
+	CostUSD         float64
+	CreatedAt       time.Time
+}
+
+// ModelUsageSummary aggregates token and USD spend for one model.
+type ModelUsageSummary struct {
+	Provider        string  `json:"provider"`
+	Model           string  `json:"model"`
+	Calls           int     `json:"calls"`
+	InputTokens     int     `json:"input_tokens"`
+	OutputTokens    int     `json:"output_tokens"`
+	CacheReadTokens int     `json:"cache_read_tokens"`
+	ThinkingTokens  int     `json:"thinking_tokens"`
+	TotalCostUSD    float64 `json:"total_cost_usd"`
+}
+
+// UsageStats summarizes aggregate token consumption and spend over a lookback window.
+type UsageStats struct {
+	Days            int                 `json:"days"`
+	TotalCalls      int                 `json:"total_calls"`
+	InputTokens     int                 `json:"input_tokens"`
+	OutputTokens    int                 `json:"output_tokens"`
+	CacheReadTokens int                 `json:"cache_read_tokens"`
+	ThinkingTokens  int                 `json:"thinking_tokens"`
+	TotalCostUSD    float64             `json:"total_cost_usd"`
+	ByModel         []ModelUsageSummary `json:"by_model"`
+}
+
 // Open initializes the SQLite database at <lokiDir>/loki.db, configures WAL
 // pragmas, and applies schema migrations.
 func Open(lokiDir string) (*Store, error) {
@@ -174,8 +213,22 @@ func migrate(db *sql.DB) error {
 			new_tokens INTEGER NOT NULL,
 			created_at DATETIME NOT NULL
 		);`,
+		`CREATE TABLE IF NOT EXISTS usage_records (
+			id TEXT PRIMARY KEY,
+			session_id TEXT NOT NULL REFERENCES sessions(id) ON DELETE CASCADE,
+			provider TEXT NOT NULL DEFAULT '',
+			model TEXT NOT NULL,
+			input_tokens INTEGER NOT NULL DEFAULT 0,
+			output_tokens INTEGER NOT NULL DEFAULT 0,
+			cache_read_tokens INTEGER NOT NULL DEFAULT 0,
+			cache_write_tokens INTEGER NOT NULL DEFAULT 0,
+			thinking_tokens INTEGER NOT NULL DEFAULT 0,
+			cost_usd REAL NOT NULL DEFAULT 0,
+			created_at DATETIME NOT NULL
+		);`,
 		`CREATE INDEX IF NOT EXISTS idx_messages_session ON messages(session_id, created_at);`,
 		`CREATE INDEX IF NOT EXISTS idx_tool_calls_session ON tool_calls(session_id, created_at);`,
+		`CREATE INDEX IF NOT EXISTS idx_usage_created ON usage_records(created_at);`,
 	}
 
 	for _, stmt := range stmts {
@@ -325,4 +378,54 @@ func (s *Store) SaveCompaction(ctx context.Context, rec CompactionRecord) error 
 		VALUES (?, ?, ?, ?, ?, ?)
 	`, rec.ID, rec.SessionID, rec.Summary, rec.OldTokens, rec.NewTokens, rec.CreatedAt)
 	return err
+}
+
+// RecordUsage persists a token and USD cost entry for a model invocation.
+func (s *Store) RecordUsage(ctx context.Context, rec UsageRecord) error {
+	if rec.CreatedAt.IsZero() {
+		rec.CreatedAt = time.Now().UTC()
+	}
+	_, err := s.db.ExecContext(ctx, `
+		INSERT INTO usage_records (id, session_id, provider, model, input_tokens, output_tokens, cache_read_tokens, cache_write_tokens, thinking_tokens, cost_usd, created_at)
+		VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?)
+	`, rec.ID, rec.SessionID, rec.Provider, rec.Model, rec.InputTokens, rec.OutputTokens, rec.CacheReadTokens, rec.CacheWriteTokens, rec.ThinkingTokens, rec.CostUSD, rec.CreatedAt)
+	return err
+}
+
+// GetUsageStats aggregates token and USD spend across all sessions within the trailing N days (0 = all time).
+func (s *Store) GetUsageStats(ctx context.Context, days int) (*UsageStats, error) {
+	stats := &UsageStats{Days: days}
+	var args []any
+	where := ""
+	if days > 0 {
+		where = " WHERE created_at >= ?"
+		args = append(args, time.Now().UTC().Add(-time.Duration(days)*24*time.Hour))
+	}
+
+	rows, err := s.db.QueryContext(ctx, `
+		SELECT provider, model, COUNT(*), COALESCE(SUM(input_tokens),0), COALESCE(SUM(output_tokens),0),
+		       COALESCE(SUM(cache_read_tokens),0), COALESCE(SUM(thinking_tokens),0), COALESCE(SUM(cost_usd),0)
+		FROM usage_records`+where+`
+		GROUP BY provider, model
+		ORDER BY SUM(cost_usd) DESC, model ASC
+	`, args...)
+	if err != nil {
+		return nil, err
+	}
+	defer rows.Close()
+
+	for rows.Next() {
+		var m ModelUsageSummary
+		if err := rows.Scan(&m.Provider, &m.Model, &m.Calls, &m.InputTokens, &m.OutputTokens, &m.CacheReadTokens, &m.ThinkingTokens, &m.TotalCostUSD); err != nil {
+			return nil, err
+		}
+		stats.TotalCalls += m.Calls
+		stats.InputTokens += m.InputTokens
+		stats.OutputTokens += m.OutputTokens
+		stats.CacheReadTokens += m.CacheReadTokens
+		stats.ThinkingTokens += m.ThinkingTokens
+		stats.TotalCostUSD += m.TotalCostUSD
+		stats.ByModel = append(stats.ByModel, m)
+	}
+	return stats, rows.Err()
 }

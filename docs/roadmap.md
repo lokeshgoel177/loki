@@ -475,11 +475,11 @@ The roadmap is strictly guided by the architectural invariants defined in `docs/
 
 #### Milestone 6.2: Extended Thinking / Reasoning Traces & Cost Telemetry
 
-- [ ] Add unified `ThinkingLevel` parameter (`off`, `minimal`, `low`, `medium`, `high`, `xhigh`) on session config, per-turn requests, and TUI hotkey (`Shift+Tab` or `Ctrl+T` configurable):
+- [x] Add unified `ThinkingLevel` parameter (`off`, `minimal`, `low`, `medium`, `high`, `xhigh`) on session config, per-turn requests, and TUI hotkey (`Shift+Tab` or `Ctrl+T` configurable):
   - Map cleanly to Anthropic `thinking.budget_tokens`, Gemini `thinkingConfig.thinkingBudget` / `thinkingLevel`, and OpenAI `reasoning.effort`.
-- [ ] Extend `llm.StreamChunk`, `events.Broker`, and `protocol.MessageEnvelope`:
+- [x] Extend `llm.StreamChunk`, `events.Broker`, and `protocol.MessageEnvelope`:
   - Add `ChunkThinkingDelta` / `thinking.delta` event stream so thinking traces render in dedicated collapsible panels in TUI, VS Code, Neovim, and Web UI without polluting final assistant prose.
-- [ ] Implement token & USD cost accounting (`internal/store` + `loki stats`):
+- [x] Implement token & USD cost accounting (`internal/store` + `loki stats`):
   - Persist `input_tokens`, `output_tokens`, `cache_read_tokens`, `cache_write_tokens`, `thinking_tokens`, and computed USD cost per message and per session in SQLite.
   - Add `loki stats [--days N] [--project]` CLI command displaying model breakdowns, cache-hit savings, and daily spend (`opencode stats` parity).
 

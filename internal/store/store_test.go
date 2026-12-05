@@ -104,4 +104,36 @@ func TestStore_SQLiteAndArtifacts(t *testing.T) {
 	}); err != nil {
 		t.Fatalf("SaveCompaction: %v", err)
 	}
+
+	if err := st.RecordUsage(ctx, UsageRecord{
+		ID:             "use-1",
+		SessionID:      "sess-1",
+		Provider:       "anthropic",
+		Model:          "claude-sonnet-4-20250514",
+		InputTokens:    1000,
+		OutputTokens:   200,
+		ThinkingTokens: 50,
+		CostUSD:        0.006,
+	}); err != nil {
+		t.Fatalf("RecordUsage 1: %v", err)
+	}
+	if err := st.RecordUsage(ctx, UsageRecord{
+		ID:           "use-2",
+		SessionID:    "sess-1",
+		Provider:     "anthropic",
+		Model:        "claude-sonnet-4-20250514",
+		InputTokens:  500,
+		OutputTokens: 100,
+		CostUSD:      0.003,
+	}); err != nil {
+		t.Fatalf("RecordUsage 2: %v", err)
+	}
+
+	stats, err := st.GetUsageStats(ctx, 7)
+	if err != nil {
+		t.Fatalf("GetUsageStats: %v", err)
+	}
+	if stats.TotalCalls != 2 || stats.InputTokens != 1500 || stats.ThinkingTokens != 50 || len(stats.ByModel) != 1 {
+		t.Fatalf("unexpected stats: %+v", stats)
+	}
 }

@@ -102,8 +102,14 @@ type geminiTool struct {
 	FunctionDeclarations []geminiToolDecl `json:"functionDeclarations"`
 }
 
+type geminiThinkingConfig struct {
+	ThinkingBudget int  `json:"thinkingBudget,omitempty"`
+	IncludeThoughts bool `json:"includeThoughts,omitempty"`
+}
+
 type geminiGenerationConfig struct {
-	MaxOutputTokens int `json:"maxOutputTokens,omitempty"`
+	MaxOutputTokens int                   `json:"maxOutputTokens,omitempty"`
+	ThinkingConfig  *geminiThinkingConfig `json:"thinkingConfig,omitempty"`
 }
 
 type geminiRequest struct {
@@ -216,11 +222,19 @@ func (p *GeminiProvider) buildPayload(req ChatRequest) ([]byte, error) {
 		maxTokens = defaultMaxTokens
 	}
 
+	genCfg := &geminiGenerationConfig{MaxOutputTokens: maxTokens}
+	if budget := req.ThinkingLevel.BudgetTokens(); budget > 0 {
+		genCfg.ThinkingConfig = &geminiThinkingConfig{
+			ThinkingBudget:  budget,
+			IncludeThoughts: true,
+		}
+	}
+
 	body := geminiRequest{
 		SystemInstruction: sysInst,
 		Contents:          contents,
 		Tools:             tools,
-		GenerationConfig:  &geminiGenerationConfig{MaxOutputTokens: maxTokens},
+		GenerationConfig:  genCfg,
 	}
 
 	data, err := json.Marshal(body)
@@ -285,6 +299,7 @@ type geminiStreamResponse struct {
 		Content struct {
 			Parts []struct {
 				Text         string              `json:"text"`
+				Thought      bool                `json:"thought"`
 				FunctionCall *geminiFunctionCall `json:"functionCall"`
 			} `json:"parts"`
 		} `json:"content"`
@@ -293,6 +308,7 @@ type geminiStreamResponse struct {
 	UsageMetadata *struct {
 		PromptTokenCount     int `json:"promptTokenCount"`
 		CandidatesTokenCount int `json:"candidatesTokenCount"`
+		ThoughtsTokenCount   int `json:"thoughtsTokenCount"`
 	} `json:"usageMetadata"`
 	Error *struct {
 		Code    int    `json:"code"`
@@ -348,8 +364,14 @@ func (p *GeminiProvider) consumeSSE(ctx context.Context, body io.ReadCloser, out
 			cand := frame.Candidates[0]
 			for _, part := range cand.Content.Parts {
 				if part.Text != "" {
-					if !emit(StreamChunk{Type: ChunkTextDelta, DeltaText: part.Text}) {
-						return false
+					if part.Thought {
+						if !emit(StreamChunk{Type: ChunkThinkingDelta, DeltaThinking: part.Text}) {
+							return false
+						}
+					} else {
+						if !emit(StreamChunk{Type: ChunkTextDelta, DeltaText: part.Text}) {
+							return false
+						}
 					}
 				}
 				if part.FunctionCall != nil {
@@ -389,8 +411,9 @@ func (p *GeminiProvider) consumeSSE(ctx context.Context, body io.ReadCloser, out
 
 		if frame.UsageMetadata != nil {
 			u := TokenUsage{
-				InputTokens:  frame.UsageMetadata.PromptTokenCount,
-				OutputTokens: frame.UsageMetadata.CandidatesTokenCount,
+				InputTokens:    frame.UsageMetadata.PromptTokenCount,
+				OutputTokens:   frame.UsageMetadata.CandidatesTokenCount,
+				ThinkingTokens: frame.UsageMetadata.ThoughtsTokenCount,
 			}
 			if !emit(StreamChunk{Type: ChunkUsage, Usage: &u}) {
 				return false

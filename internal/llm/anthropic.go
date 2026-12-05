@@ -92,12 +92,18 @@ type anthropicTool struct {
 	CacheControl *cacheControl   `json:"cache_control,omitempty"`
 }
 
+type anthropicThinking struct {
+	Type         string `json:"type"`
+	BudgetTokens int    `json:"budget_tokens"`
+}
+
 type anthropicRequest struct {
 	Model     string                 `json:"model"`
 	MaxTokens int                    `json:"max_tokens"`
 	System    []anthropicSystemBlock `json:"system,omitempty"`
 	Tools     []anthropicTool        `json:"tools,omitempty"`
 	Messages  []Message              `json:"messages"`
+	Thinking  *anthropicThinking     `json:"thinking,omitempty"`
 	Stream    bool                   `json:"stream"`
 }
 
@@ -168,6 +174,15 @@ func (p *AnthropicProvider) buildPayload(req ChatRequest) ([]byte, error) {
 		Tools:     tools,
 		Messages:  req.Messages,
 		Stream:    true,
+	}
+	if budget := req.ThinkingLevel.BudgetTokens(); budget > 0 {
+		body.Thinking = &anthropicThinking{
+			Type:         "enabled",
+			BudgetTokens: budget,
+		}
+		if body.MaxTokens <= budget {
+			body.MaxTokens = budget + 4096
+		}
 	}
 
 	data, err := json.Marshal(body)
@@ -265,6 +280,7 @@ type sseContentBlockDelta struct {
 	Delta struct {
 		Type        string `json:"type"`
 		Text        string `json:"text"`
+		Thinking    string `json:"thinking"`
 		PartialJSON string `json:"partial_json"`
 	} `json:"delta"`
 }
@@ -352,6 +368,12 @@ func (p *AnthropicProvider) consumeSSE(ctx context.Context, body io.ReadCloser, 
 				case "text_delta":
 					if delta.Delta.Text != "" {
 						if !emit(StreamChunk{Type: ChunkTextDelta, DeltaText: delta.Delta.Text}) {
+							return false
+						}
+					}
+				case "thinking_delta":
+					if delta.Delta.Thinking != "" {
+						if !emit(StreamChunk{Type: ChunkThinkingDelta, DeltaThinking: delta.Delta.Thinking}) {
 							return false
 						}
 					}

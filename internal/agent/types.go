@@ -47,13 +47,24 @@ type ToolDefinition struct {
 	InputSchema json.RawMessage `json:"input_schema"`
 }
 
+// TokenUsage mirrors token consumption for a turn or call.
+type TokenUsage struct {
+	InputTokens              int `json:"input_tokens"`
+	OutputTokens             int `json:"output_tokens"`
+	ThinkingTokens           int `json:"thinking_tokens,omitempty"`
+	CacheCreationInputTokens int `json:"cache_creation_input_tokens,omitempty"`
+	CacheReadInputTokens     int `json:"cache_read_input_tokens,omitempty"`
+}
+
 // StreamChunk represents a partial token or event emitted by the LLM during streaming.
 type StreamChunk struct {
-	Type       string       `json:"type"` // "text_delta", "tool_call_delta", "stop"
-	DeltaText  string       `json:"delta_text,omitempty"`
-	ToolCall   *ToolUseCall `json:"tool_call,omitempty"`
-	StopReason string       `json:"stop_reason,omitempty"`
-	Error      error        `json:"-"`
+	Type          string       `json:"type"` // "text_delta", "thinking_delta", "tool_call_delta", "usage", "stop"
+	DeltaText     string       `json:"delta_text,omitempty"`
+	DeltaThinking string       `json:"delta_thinking,omitempty"`
+	ToolCall      *ToolUseCall `json:"tool_call,omitempty"`
+	Usage         *TokenUsage  `json:"usage,omitempty"`
+	StopReason    string       `json:"stop_reason,omitempty"`
+	Error         error        `json:"-"`
 }
 
 // ToolUseCall specifies a parsed tool request from the model.

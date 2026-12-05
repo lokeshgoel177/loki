@@ -36,20 +36,66 @@ type ToolSchema struct {
 	InputSchema json.RawMessage `json:"input_schema"`
 }
 
-// ChatRequest contains everything needed to invoke a streaming LLM completion.
-type ChatRequest struct {
-	Model        string
-	SystemPrompt string
-	AgentsMD     string
-	Tools        []ToolSchema
-	Messages     []Message
-	MaxTokens    int
+// ThinkingLevel controls extended reasoning effort across providers.
+type ThinkingLevel string
+
+const (
+	ThinkingOff     ThinkingLevel = "off"
+	ThinkingMinimal ThinkingLevel = "minimal"
+	ThinkingLow     ThinkingLevel = "low"
+	ThinkingMedium  ThinkingLevel = "medium"
+	ThinkingHigh    ThinkingLevel = "high"
+	ThinkingXHigh   ThinkingLevel = "xhigh"
+)
+
+// BudgetTokens maps a ThinkingLevel to a token budget for Anthropic/Gemini thinking APIs.
+func (l ThinkingLevel) BudgetTokens() int {
+	switch l {
+	case ThinkingMinimal:
+		return 1024
+	case ThinkingLow:
+		return 2048
+	case ThinkingMedium:
+		return 8192
+	case ThinkingHigh:
+		return 16384
+	case ThinkingXHigh:
+		return 32768
+	default:
+		return 0
+	}
 }
 
-// TokenUsage tracks input, output, and prompt-cache token counters.
+// ReasoningEffort maps a ThinkingLevel to OpenAI's reasoning effort strings.
+func (l ThinkingLevel) ReasoningEffort() string {
+	switch l {
+	case ThinkingMinimal, ThinkingLow:
+		return "low"
+	case ThinkingMedium:
+		return "medium"
+	case ThinkingHigh, ThinkingXHigh:
+		return "high"
+	default:
+		return ""
+	}
+}
+
+// ChatRequest contains everything needed to invoke a streaming LLM completion.
+type ChatRequest struct {
+	Model         string
+	SystemPrompt  string
+	AgentsMD      string
+	Tools         []ToolSchema
+	Messages      []Message
+	MaxTokens     int
+	ThinkingLevel ThinkingLevel
+}
+
+// TokenUsage tracks input, output, reasoning, and prompt-cache token counters.
 type TokenUsage struct {
 	InputTokens              int `json:"input_tokens"`
 	OutputTokens             int `json:"output_tokens"`
+	ThinkingTokens           int `json:"thinking_tokens,omitempty"`
 	CacheCreationInputTokens int `json:"cache_creation_input_tokens,omitempty"`
 	CacheReadInputTokens     int `json:"cache_read_input_tokens,omitempty"`
 }
@@ -58,11 +104,12 @@ type TokenUsage struct {
 type ChunkType string
 
 const (
-	ChunkTextDelta ChunkType = "text_delta"
-	ChunkToolUse   ChunkType = "tool_use"
-	ChunkUsage     ChunkType = "usage"
-	ChunkStop      ChunkType = "stop"
-	ChunkError     ChunkType = "error"
+	ChunkTextDelta     ChunkType = "text_delta"
+	ChunkThinkingDelta ChunkType = "thinking_delta"
+	ChunkToolUse       ChunkType = "tool_use"
+	ChunkUsage         ChunkType = "usage"
+	ChunkStop          ChunkType = "stop"
+	ChunkError         ChunkType = "error"
 )
 
 // ToolCall represents a completed tool invocation parsed from the model stream.
@@ -74,10 +121,11 @@ type ToolCall struct {
 
 // StreamChunk is a single incremental event emitted by a Provider.
 type StreamChunk struct {
-	Type       ChunkType
-	DeltaText  string
-	ToolCall   *ToolCall
-	Usage      *TokenUsage
-	StopReason string
-	Err        error
+	Type          ChunkType
+	DeltaText     string
+	DeltaThinking string
+	ToolCall      *ToolCall
+	Usage         *TokenUsage
+	StopReason    string
+	Err           error
 }

@@ -12,6 +12,7 @@ const (
 
 	// LLM streaming & message topics
 	TopicMessageDelta     = "message.delta"
+	TopicThinkingDelta    = "thinking.delta"
 	TopicMessageCompleted = "message.completed"
 
 	// Tool execution topics

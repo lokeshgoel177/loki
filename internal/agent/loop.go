@@ -68,6 +68,14 @@ func (e *Engine) RunTurn(ctx context.Context, sess *session.Session, history []C
 				return history, chunk.Error
 			}
 
+			if chunk.DeltaThinking != "" && e.broker != nil {
+				topic := fmt.Sprintf("session.%s.thinking.delta", sess.ID)
+				_, _ = e.broker.Publish(topic, sess.ID, map[string]any{
+					"session_id": sess.ID,
+					"delta":      chunk.DeltaThinking,
+				})
+			}
+
 			if chunk.DeltaText != "" {
 				fullAssistantText += chunk.DeltaText
 				if e.broker != nil {
