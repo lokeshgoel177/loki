@@ -16,6 +16,7 @@ import (
 	"github.com/lokeshgoel177/loki/internal/events"
 	"github.com/lokeshgoel177/loki/internal/llm"
 	"github.com/lokeshgoel177/loki/internal/session"
+	"github.com/lokeshgoel177/loki/internal/snapshot"
 	"github.com/lokeshgoel177/loki/internal/store"
 	"github.com/lokeshgoel177/loki/internal/tools"
 )
@@ -430,6 +431,15 @@ func (s *Server) runSessionPrompt(sess *session.Session, prompt string) {
 			}
 		}
 
+		var snapStore *snapshot.Store
+		var preTreeOID string
+		if s.cfg != nil && s.cfg.LokiDir != "" && sess.WorkingDir != "" {
+			snapStore = snapshot.NewStore(s.cfg.LokiDir)
+			if oid, serr := snapStore.Capture(s.ctx, sess.WorkingDir); serr == nil {
+				preTreeOID = oid
+			}
+		}
+
 		updated, runErr := eng.RunTurn(sess.Context(), sess, history, prompt)
 		if runErr != nil {
 			slog.Error("session prompt failed", "session_id", sess.ID, "error", runErr)
@@ -448,13 +458,24 @@ func (s *Server) runSessionPrompt(sess *session.Session, prompt string) {
 		sess.SetHistory(rawHist)
 
 		if s.store != nil {
+			nodeID := fmt.Sprintf("%s-u-%d", sess.ID, len(updated))
 			b, _ := json.Marshal(prompt)
 			_ = s.store.AppendMessage(s.ctx, store.MessageRecord{
-				ID:        fmt.Sprintf("%s-u-%d", sess.ID, len(updated)),
+				ID:        nodeID,
 				SessionID: sess.ID,
 				Role:      "user",
 				Content:   string(b),
 			})
+			if snapStore != nil && preTreeOID != "" {
+				if postTreeOID, serr := snapStore.Capture(s.ctx, sess.WorkingDir); serr == nil {
+					_ = s.store.RecordSnapshot(s.ctx, store.SnapshotRecord{
+						SessionID:   sess.ID,
+						NodeID:      nodeID,
+						PreTreeOID:  preTreeOID,
+						PostTreeOID: postTreeOID,
+					})
+				}
+			}
 		}
 
 		_, _ = s.broker.Publish(fmt.Sprintf("session.%s.session.finished", sess.ID), sess.ID, map[string]any{

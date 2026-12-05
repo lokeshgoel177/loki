@@ -61,4 +61,30 @@ func TestSessionTree_BranchingForkCloneAndPiJSONL(t *testing.T) {
 	if err != nil || len(impTree.Nodes) != 3 {
 		t.Fatalf("unexpected imported tree: %+v err=%v", impTree, err)
 	}
+
+	// Verify snapshot undo/redo pointers
+	if err := st.RecordSnapshot(ctx, SnapshotRecord{
+		SessionID:   "s1",
+		NodeID:      "n3",
+		PreTreeOID:  "aaa",
+		PostTreeOID: "bbb",
+	}); err != nil {
+		t.Fatal(err)
+	}
+	popUndo, err := st.PopUndoSnapshot(ctx, "s1")
+	if err != nil || popUndo.PreTreeOID != "aaa" {
+		t.Fatalf("PopUndoSnapshot: %+v err=%v", popUndo, err)
+	}
+	sessAfterUndo, _ := st.GetSession(ctx, "s1")
+	if sessAfterUndo.HeadNodeID != "n1" {
+		t.Fatalf("expected head_node_id n1 after undo of n3, got %q", sessAfterUndo.HeadNodeID)
+	}
+	popRedo, err := st.PopRedoSnapshot(ctx, "s1")
+	if err != nil || popRedo.PostTreeOID != "bbb" {
+		t.Fatalf("PopRedoSnapshot: %+v err=%v", popRedo, err)
+	}
+	sessAfterRedo, _ := st.GetSession(ctx, "s1")
+	if sessAfterRedo.HeadNodeID != "n3" {
+		t.Fatalf("expected head_node_id n3 after redo, got %q", sessAfterRedo.HeadNodeID)
+	}
 }

@@ -318,6 +318,31 @@ func (m Model) Update(msg tea.Msg) (tea.Model, tea.Cmd) {
 				}
 				return m, nil
 			}
+			if val == "/undo" && m.client != nil && m.sessionID != "" {
+				if oid, err := m.client.UndoSession(context.Background(), m.sessionID); err == nil {
+					m.AppendChatLine("[system] undone turn -> snapshot " + oid)
+				} else {
+					m.AppendChatLine("[error] undo failed: " + err.Error())
+				}
+				return m, nil
+			}
+			if val == "/redo" && m.client != nil && m.sessionID != "" {
+				if oid, err := m.client.RedoSession(context.Background(), m.sessionID); err == nil {
+					m.AppendChatLine("[system] redone turn -> snapshot " + oid)
+				} else {
+					m.AppendChatLine("[error] redo failed: " + err.Error())
+				}
+				return m, nil
+			}
+			if val == "/diff" && m.client != nil && m.sessionID != "" {
+				if patch, err := m.client.DiffSession(context.Background(), m.sessionID); err == nil {
+					m.SetDiffPreview(patch)
+					m.focus = paneTools
+				} else {
+					m.AppendChatLine("[error] diff failed: " + err.Error())
+				}
+				return m, nil
+			}
 			if val != "" {
 				m.AppendChatLine("You: " + val)
 				if m.client != nil && m.sessionID != "" {

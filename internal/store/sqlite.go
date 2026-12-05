@@ -67,6 +67,17 @@ type PermissionRecord struct {
 	CreatedAt time.Time
 }
 
+// SnapshotRecord pairs a filesystem Git tree OID snapshot with a conversation node.
+type SnapshotRecord struct {
+	ID          string
+	SessionID   string
+	NodeID      string
+	PreTreeOID  string
+	PostTreeOID string
+	Undone      bool
+	CreatedAt   time.Time
+}
+
 // CompactionRecord mirrors a row in the compactions table.
 type CompactionRecord struct {
 	ID        string
@@ -228,6 +239,15 @@ func migrate(db *sql.DB) error {
 			cache_write_tokens INTEGER NOT NULL DEFAULT 0,
 			thinking_tokens INTEGER NOT NULL DEFAULT 0,
 			cost_usd REAL NOT NULL DEFAULT 0,
+			created_at DATETIME NOT NULL
+		);`,
+		`CREATE TABLE IF NOT EXISTS snapshots (
+			id TEXT PRIMARY KEY,
+			session_id TEXT NOT NULL REFERENCES sessions(id) ON DELETE CASCADE,
+			node_id TEXT NOT NULL DEFAULT '',
+			pre_tree_oid TEXT NOT NULL,
+			post_tree_oid TEXT NOT NULL,
+			undone INTEGER NOT NULL DEFAULT 0,
 			created_at DATETIME NOT NULL
 		);`,
 		`CREATE INDEX IF NOT EXISTS idx_messages_session ON messages(session_id, created_at);`,

@@ -266,6 +266,45 @@ func main() {
 			}
 			return
 
+		case "undo":
+			if *sessionID == "" {
+				fmt.Fprintln(os.Stderr, "Usage: loki --session <id> undo")
+				os.Exit(2)
+			}
+			oid, err := c.UndoSession(ctx, *sessionID)
+			if err != nil {
+				fmt.Fprintf(os.Stderr, "loki: undo failed: %v\n", err)
+				os.Exit(1)
+			}
+			fmt.Printf("reverted workspace & history to %s\n", oid)
+			return
+
+		case "redo":
+			if *sessionID == "" {
+				fmt.Fprintln(os.Stderr, "Usage: loki --session <id> redo")
+				os.Exit(2)
+			}
+			oid, err := c.RedoSession(ctx, *sessionID)
+			if err != nil {
+				fmt.Fprintf(os.Stderr, "loki: redo failed: %v\n", err)
+				os.Exit(1)
+			}
+			fmt.Printf("restored workspace & history to %s\n", oid)
+			return
+
+		case "diff":
+			if *sessionID == "" {
+				fmt.Fprintln(os.Stderr, "Usage: loki --session <id> diff")
+				os.Exit(2)
+			}
+			patch, err := c.DiffSession(ctx, *sessionID)
+			if err != nil {
+				fmt.Fprintf(os.Stderr, "loki: diff failed: %v\n", err)
+				os.Exit(1)
+			}
+			fmt.Print(patch)
+			return
+
 		case "tui":
 			sid := strings.TrimSpace(*sessionID)
 			if sid == "" {

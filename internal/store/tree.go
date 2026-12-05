@@ -394,3 +394,86 @@ func (s *Store) ImportPiJSONL(ctx context.Context, workingDir, sessionID string,
 	}
 	return sessionID, nil
 }
+
+// RecordSnapshot persists pre/post workspace tree OIDs for atomic undo/redo.
+func (s *Store) RecordSnapshot(ctx context.Context, rec SnapshotRecord) error {
+	if rec.ID == "" {
+		rec.ID = newNodeID()
+	}
+	if rec.CreatedAt.IsZero() {
+		rec.CreatedAt = time.Now().UTC()
+	}
+	undone := 0
+	if rec.Undone {
+		undone = 1
+	}
+	// Recording new forward work clears any previously undone redo tail.
+	_, _ = s.db.ExecContext(ctx, `DELETE FROM snapshots WHERE session_id = ? AND undone = 1`, rec.SessionID)
+	_, err := s.db.ExecContext(ctx, `
+		INSERT INTO snapshots (id, session_id, node_id, pre_tree_oid, post_tree_oid, undone, created_at)
+		VALUES (?, ?, ?, ?, ?, ?, ?)
+	`, rec.ID, rec.SessionID, rec.NodeID, rec.PreTreeOID, rec.PostTreeOID, undone, rec.CreatedAt)
+	return err
+}
+
+// PopUndoSnapshot marks the most recent active snapshot as undone and returns it.
+func (s *Store) PopUndoSnapshot(ctx context.Context, sessionID string) (*SnapshotRecord, error) {
+	row := s.db.QueryRowContext(ctx, `
+		SELECT id, session_id, node_id, pre_tree_oid, post_tree_oid, undone, created_at
+		FROM snapshots WHERE session_id = ? AND undone = 0
+		ORDER BY created_at DESC, rowid DESC LIMIT 1
+	`, sessionID)
+	var rec SnapshotRecord
+	var undoneInt int
+	if err := row.Scan(&rec.ID, &rec.SessionID, &rec.NodeID, &rec.PreTreeOID, &rec.PostTreeOID, &undoneInt, &rec.CreatedAt); err != nil {
+		return nil, err
+	}
+	rec.Undone = undoneInt != 0
+	if _, err := s.db.ExecContext(ctx, `UPDATE snapshots SET undone = 1 WHERE id = ?`, rec.ID); err != nil {
+		return nil, err
+	}
+	if rec.NodeID != "" {
+		var parentID string
+		_ = s.db.QueryRowContext(ctx, `SELECT parent_id FROM messages WHERE id = ?`, rec.NodeID).Scan(&parentID)
+		_, _ = s.db.ExecContext(ctx, `UPDATE sessions SET head_node_id = ?, updated_at = ? WHERE id = ?`, parentID, time.Now().UTC(), sessionID)
+	}
+	return &rec, nil
+}
+
+// PopRedoSnapshot marks the oldest undone snapshot as active again and returns it.
+func (s *Store) PopRedoSnapshot(ctx context.Context, sessionID string) (*SnapshotRecord, error) {
+	row := s.db.QueryRowContext(ctx, `
+		SELECT id, session_id, node_id, pre_tree_oid, post_tree_oid, undone, created_at
+		FROM snapshots WHERE session_id = ? AND undone = 1
+		ORDER BY created_at ASC, rowid ASC LIMIT 1
+	`, sessionID)
+	var rec SnapshotRecord
+	var undoneInt int
+	if err := row.Scan(&rec.ID, &rec.SessionID, &rec.NodeID, &rec.PreTreeOID, &rec.PostTreeOID, &undoneInt, &rec.CreatedAt); err != nil {
+		return nil, err
+	}
+	rec.Undone = undoneInt != 0
+	if _, err := s.db.ExecContext(ctx, `UPDATE snapshots SET undone = 0 WHERE id = ?`, rec.ID); err != nil {
+		return nil, err
+	}
+	if rec.NodeID != "" {
+		_, _ = s.db.ExecContext(ctx, `UPDATE sessions SET head_node_id = ?, updated_at = ? WHERE id = ?`, rec.NodeID, time.Now().UTC(), sessionID)
+	}
+	return &rec, nil
+}
+
+// LatestSnapshot returns the newest non-undone snapshot for a session.
+func (s *Store) LatestSnapshot(ctx context.Context, sessionID string) (*SnapshotRecord, error) {
+	row := s.db.QueryRowContext(ctx, `
+		SELECT id, session_id, node_id, pre_tree_oid, post_tree_oid, undone, created_at
+		FROM snapshots WHERE session_id = ? AND undone = 0
+		ORDER BY created_at DESC, rowid DESC LIMIT 1
+	`, sessionID)
+	var rec SnapshotRecord
+	var undoneInt int
+	if err := row.Scan(&rec.ID, &rec.SessionID, &rec.NodeID, &rec.PreTreeOID, &rec.PostTreeOID, &undoneInt, &rec.CreatedAt); err != nil {
+		return nil, err
+	}
+	rec.Undone = undoneInt != 0
+	return &rec, nil
+}

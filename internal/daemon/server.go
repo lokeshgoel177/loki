@@ -17,6 +17,7 @@ import (
 	"github.com/lokeshgoel177/loki/internal/ipc"
 	"github.com/lokeshgoel177/loki/internal/protocol"
 	"github.com/lokeshgoel177/loki/internal/session"
+	"github.com/lokeshgoel177/loki/internal/snapshot"
 	"github.com/lokeshgoel177/loki/internal/store"
 )
 
@@ -584,6 +585,80 @@ func (s *Server) dispatchEnvelope(fc *protocol.FramedConn, env *protocol.Message
 		}
 		return writeResult(map[string]string{"session_id": sid})
 
+	case "session.undo":
+		var params struct {
+			SessionID string `json:"session_id"`
+		}
+		if err := json.Unmarshal(env.Params, &params); err != nil || params.SessionID == "" {
+			return writeErr(protocol.ErrCodeInvalidParams, "session_id is required")
+		}
+		if s.store == nil {
+			return writeErr(protocol.ErrCodeInternalError, "store unavailable")
+		}
+		rec, err := s.store.PopUndoSnapshot(s.ctx, params.SessionID)
+		if err != nil {
+			return writeErr(protocol.ErrCodeInvalidParams, "nothing to undo")
+		}
+		workDir := s.resolveSessionWorkingDir(params.SessionID)
+		if workDir != "" && rec.PreTreeOID != "" {
+			if err := snapshot.NewStore(s.cfg.LokiDir).Restore(s.ctx, workDir, rec.PreTreeOID); err != nil {
+				return writeErr(protocol.ErrCodeInternalError, err.Error())
+			}
+		}
+		if sess, ok := s.sessions.Get(params.SessionID); ok {
+			sess.SetHistory(nil)
+		}
+		return writeResult(map[string]string{"status": "undone", "tree_oid": rec.PreTreeOID})
+
+	case "session.redo":
+		var params struct {
+			SessionID string `json:"session_id"`
+		}
+		if err := json.Unmarshal(env.Params, &params); err != nil || params.SessionID == "" {
+			return writeErr(protocol.ErrCodeInvalidParams, "session_id is required")
+		}
+		if s.store == nil {
+			return writeErr(protocol.ErrCodeInternalError, "store unavailable")
+		}
+		rec, err := s.store.PopRedoSnapshot(s.ctx, params.SessionID)
+		if err != nil {
+			return writeErr(protocol.ErrCodeInvalidParams, "nothing to redo")
+		}
+		workDir := s.resolveSessionWorkingDir(params.SessionID)
+		if workDir != "" && rec.PostTreeOID != "" {
+			if err := snapshot.NewStore(s.cfg.LokiDir).Restore(s.ctx, workDir, rec.PostTreeOID); err != nil {
+				return writeErr(protocol.ErrCodeInternalError, err.Error())
+			}
+		}
+		if sess, ok := s.sessions.Get(params.SessionID); ok {
+			sess.SetHistory(nil)
+		}
+		return writeResult(map[string]string{"status": "redone", "tree_oid": rec.PostTreeOID})
+
+	case "session.diff":
+		var params struct {
+			SessionID string `json:"session_id"`
+		}
+		if err := json.Unmarshal(env.Params, &params); err != nil || params.SessionID == "" {
+			return writeErr(protocol.ErrCodeInvalidParams, "session_id is required")
+		}
+		if s.store == nil {
+			return writeErr(protocol.ErrCodeInternalError, "store unavailable")
+		}
+		rec, err := s.store.LatestSnapshot(s.ctx, params.SessionID)
+		if err != nil {
+			return writeResult(map[string]string{"diff": ""})
+		}
+		workDir := s.resolveSessionWorkingDir(params.SessionID)
+		if workDir == "" || rec.PreTreeOID == "" {
+			return writeResult(map[string]string{"diff": ""})
+		}
+		patch, err := snapshot.NewStore(s.cfg.LokiDir).Diff(s.ctx, workDir, rec.PreTreeOID, "")
+		if err != nil {
+			return writeErr(protocol.ErrCodeInternalError, err.Error())
+		}
+		return writeResult(map[string]string{"diff": patch})
+
 	case "usage.stats":
 		var params struct {
 			Days int `json:"days"`
@@ -603,6 +678,18 @@ func (s *Server) dispatchEnvelope(fc *protocol.FramedConn, env *protocol.Message
 	default:
 		return writeErr(protocol.ErrCodeMethodNotFound, "method not found: "+env.Method)
 	}
+}
+
+func (s *Server) resolveSessionWorkingDir(sessionID string) string {
+	if sess, ok := s.sessions.Get(sessionID); ok && sess.WorkingDir != "" {
+		return sess.WorkingDir
+	}
+	if s.store != nil {
+		if rec, err := s.store.GetSession(s.ctx, sessionID); err == nil {
+			return rec.WorkingDir
+		}
+	}
+	return ""
 }
 
 func (s *Server) forwardSessionEvents(fc *protocol.FramedConn, sessionID string) {

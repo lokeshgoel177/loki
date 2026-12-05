@@ -416,6 +416,47 @@ func (c *Client) ImportPiJSONL(ctx context.Context, workingDir, jsonl string) (s
 	return out.SessionID, nil
 }
 
+// UndoSession reverts workspace files and session leaf pointer by one turn.
+func (c *Client) UndoSession(ctx context.Context, sessionID string) (string, error) {
+	res, err := c.Call(ctx, "session.undo", map[string]string{"session_id": sessionID})
+	if err != nil {
+		return "", err
+	}
+	var out struct {
+		TreeOID string `json:"tree_oid"`
+	}
+	_ = json.Unmarshal(res, &out)
+	return out.TreeOID, nil
+}
+
+// RedoSession re-applies the most recently undone snapshot.
+func (c *Client) RedoSession(ctx context.Context, sessionID string) (string, error) {
+	res, err := c.Call(ctx, "session.redo", map[string]string{"session_id": sessionID})
+	if err != nil {
+		return "", err
+	}
+	var out struct {
+		TreeOID string `json:"tree_oid"`
+	}
+	_ = json.Unmarshal(res, &out)
+	return out.TreeOID, nil
+}
+
+// DiffSession returns the unified diff of workspace changes from the latest turn snapshot.
+func (c *Client) DiffSession(ctx context.Context, sessionID string) (string, error) {
+	res, err := c.Call(ctx, "session.diff", map[string]string{"session_id": sessionID})
+	if err != nil {
+		return "", err
+	}
+	var out struct {
+		Diff string `json:"diff"`
+	}
+	if err := json.Unmarshal(res, &out); err != nil {
+		return "", err
+	}
+	return out.Diff, nil
+}
+
 // GetUsageStats queries daemon SQLite token and cost statistics for the past N days (0 = all time).
 func (c *Client) GetUsageStats(ctx context.Context, days int) (*UsageStats, error) {
 	res, err := c.Call(ctx, "usage.stats", map[string]int{"days": days})

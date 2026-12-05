@@ -515,10 +515,10 @@ The roadmap is strictly guided by the architectural invariants defined in `docs/
 
 #### Milestone 7.2: Shadow Git Snapshots, Atomic `/undo` & `/redo`
 
-- [ ] Implement transient shadow Git snapshot engine (`internal/snapshot`):
+- [x] Implement transient shadow Git snapshot engine (`internal/snapshot`):
   - Initialize an isolated bare/shadow git object repository per workspace (`~/.loki/snapshots/<workspace-hash>.git`) using `GIT_DIR` + `GIT_WORK_TREE`—**never touches the user's real `.git/index`, `HEAD`, or commit history**, and honors `.gitignore` / oversized-binary exclusions.
   - Run `git write-tree` / `git read-tree` as spawn-and-die subprocesses (0 residual daemon heap) before and after every turn or file-mutating tool group, storing resulting tree OIDs in SQLite `snapshots` linked to message tree nodes.
-- [ ] Atomic `/undo`, `/redo`, and `/diff` commands:
+- [x] Atomic `/undo`, `/redo`, and `/diff` commands:
   - `/undo [steps]`: Restores modified, deleted, AND newly created files back to the target snapshot state AND simultaneously moves session `head_node_id` back to the pre-turn node (with redo stack preserved!).
   - `/redo [steps]`: Re-applies the undone filesystem snapshot and advances `head_node_id`.
   - `/diff [<node-id>]`: Computes and displays unified colored diffs across all files touched in a turn or across the entire session in TUI / Web / IDE diff panels.
