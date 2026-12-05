@@ -66,10 +66,41 @@ The roadmap is strictly guided by the architectural invariants defined in `docs/
     │  ├── Advanced multi-turn context compaction
     │  └── Local Web dashboard & authenticated remote gateway
     ▼
-  Phase 5: Production Hardening, Ecosystem & Scaling (Post-v1.0)
+  Phase 5: Production Hardening, Ecosystem & Scaling (v1.0.0)
     │  ├── Benchmarking & memory optimization (<20MB daemon idle RSS target)
     │  ├── OS packaging (Homebrew, Scoop, AUR, systemd/Windows services)
     │  └── Compact wire protocol evaluation (Protobuf/FlatBuffers if needed)
+    ▼
+┌──────────────────────────────────────────────────────────────────────────────────┐
+│        PARITY TRACK: OPENCODE / PI PARITY & NATIVE EXTERNAL AGENT RUNTIMES       │
+└──────────────────────────────────────────────────────────────────────────────────┘
+  Phase 6: Multi-Provider Ecosystem, Reasoning & Multimodality (v1.1.0)
+    │  ├── Universal LLM providers (OpenAI, Bedrock, Vertex, OpenRouter, Ollama, Groq)
+    │  ├── Encrypted credential vault, OAuth flows & live capability/pricing registry
+    │  ├── Unified ThinkingLevel controls, reasoning streams & token/cost telemetry
+    │  └── Multimodal vision/PDF attachments & terminal clipboard image paste
+    ▼
+  Phase 7: Tree-Structured Sessions, Time-Travel Undo & Queues (v1.2.0)
+    │  ├── Parent-linked session DAG (/tree, /fork, /clone, branch summaries, JSONL I/O)
+    │  ├── Shadow Git snapshots, atomic /undo & /redo, and turn-level /diff
+    │  └── Mid-run Steering (Enter) vs. Follow-Up Queue (Alt+Enter) semantics
+    ▼
+  Phase 8: Native LSP, Expanded Tooling, Skills (SKILL.md) & Agent Modes (v1.3.0)
+    │  ├── Shared daemon LSP manager (gopls, tsserver, pyright, rust-analyzer + auto diagnostics)
+    │  ├── Expanded tools (WebFetch, WebSearch, Patch/Batch, Todo, Question, Formatters, HTTP MCP)
+    │  ├── Progressive-disclosure SKILL.md standard & custom slash command templates
+    │  └── Build/Plan mode toggle, declarative .loki/agents/*.md & pluggable compaction hooks
+    ▼
+  Phase 9: Native External Agent Runtimes — LangGraph, A2A, ACP & SDKs (v1.4.0)
+    │  ├── Polymorphic AgentRuntime interface in agentd (decouple ReAct from session engine)
+    │  ├── First-class LangGraph runtime (local supervised + remote Agent Protocol, interrupts, sync)
+    │  ├── Bidirectional ACP (stdio IDE host/agent) & A2A (.well-known/agent.json + JSON-RPC)
+    │  └── Non-interactive CI `loki run`, HTTP `loki serve`, NDJSON RPC & Go/TS/Python SDKs
+    ▼
+  Phase 10: Rich TUI Polish, Extension Packages & Sharing Workflows (v1.5.0)
+       ├── Vim editor mode, $EDITOR handoff, theme engine, custom keybindings & @file/#cmd autocomplete
+       ├── Extended Lua lifecycle/UI hooks & `loki pkg` shareable bundle manager
+       └── Secret-scrubbed `/share`, `/unshare`, `/export`, `/init` wizard & `loki github` CI runner
 ```
 
 ---
@@ -398,6 +429,267 @@ The roadmap is strictly guided by the architectural invariants defined in `docs/
 
 ---
 
+## 3B. Dedicated Parity Plan: OpenCode, Pi & Native External Agent Runtimes
+
+**Strategic Objective:** Achieve 100% functional parity with both **OpenCode** (`anomalyco/opencode`) and **Pi** (`@mariozechner/pi-coding-agent` / `pi-mono`), while introducing first-class native support for **external & graph-based agent runtimes** (starting with **LangGraph**, **A2A**, **ACP**, OpenAI Agents SDK, and custom subprocess runtimes)—without violating Loki's core invariants (`<20MB` idle `agentd` RSS, lazy retrieval, spawn-and-die tools, and client-agnostic IPC).
+
+### Parity Coverage Matrix
+
+| Capability Domain | OpenCode Equivalent | Pi (`pi-coding-agent`) Equivalent | Native External / LangGraph Equivalent | Loki Target Phase |
+| :--- | :--- | :--- | :--- | :--- |
+| **Multi-Provider & Auth** | 75+ providers, Bedrock/Vertex/Ollama, `/connect` | `pi-ai` unified API, `AuthStorage`, `ModelRegistry` | Passthrough provider env / per-assistant credentials | Phase 6 (6.1) |
+| **Reasoning & Cost Stats** | Reasoning toggle, `opencode stats` | `ThinkingLevel` cycling (`Shift+Tab`), token/cost footer | LangGraph usage metadata & trace tokens | Phase 6 (6.2) |
+| **Multimodal & Clipboard** | Image/PDF drag & paste | `@image` mentions, CLI images, clipboard paste | Base64/URL multimodal message blocks | Phase 6 (6.3) |
+| **Session History & Branching** | Session list, resume, fork | JSONL Tree DAG (`/tree`, `/fork`, `/clone`, branch summary) | LangGraph `thread_id` + `checkpoint_id` time-travel | Phase 7 (7.1), 9.2 |
+| **File Snapshots & Undo** | Shadow Git snapshots, `/undo`, `/redo`, `/diff` | File rollback via extensions | State checkpoint rewind synced with workspace snapshot | Phase 7 (7.2) |
+| **Live Input Control** | Queue prompt during run | Steer (`Enter` mid-turn) vs. Follow-up (`Alt+Enter`) | LangGraph thread interruption / run queuing | Phase 7 (7.3) |
+| **Semantic Code Intelligence** | Built-in multi-language LSP + diagnostics | Extension-based LSP integration | LSP exposed as MCP tools to external agents | Phase 8 (8.1) |
+| **Tools & Auto-Formatting** | `webfetch`, `websearch`, `batch`, `todowrite`, `question`, formatters | Lean core + custom extension tools | Loki tools exported via local MCP server | Phase 8 (8.2), 9.2 |
+| **Skills & Templates** | `SKILL.md` progressive loading, `.opencode/commands/*.md` | `SKILL.md`, `/skill:<name>`, prompt templates | Shared skill discovery injected into assistant context | Phase 8 (8.3) |
+| **Modes, Agents & Compaction** | `plan`/`build` (`Tab`), `.opencode/agents/*.md`, `@subagent` | `before_agent_start`, custom `session_before_compact` | Compiled graphs / A2A specialists as first-class `@agent` targets | Phase 8 (8.4), 9.1 |
+| **External & Graph Runtimes** | ACP (`opencode acp`), custom tool plugins | NDJSON `--mode rpc`, TypeScript SDK | Native **LangGraph** (local + Platform), **A2A**, OpenAI Agents SDK | Phase 9 (9.1–9.4) |
+| **Headless & Programmatic API** | `opencode run`, `opencode serve` | `pi -p`, `--mode rpc`, `createAgentSession()` SDK | Agent Protocol (`/assistants`, `/threads`, `/runs/stream`) | Phase 9 (9.4) |
+| **TUI Polish, Packages & Share** | Themes, Vim/Leader keys, `/share`, `/export`, `/init`, `opencode github` | Themes, `keybindings.json`, `/reload`, `/hotkeys`, `pi install` | Trace links, graph step visualizer, interrupt modal | Phase 10 (10.1–10.3) |
+
+---
+
+### Phase 6: Multi-Provider Ecosystem, Reasoning & Multimodality
+
+**Objective:** Expand Loki from two direct providers (Anthropic, Gemini) into a model-agnostic universal LLM layer matching `pi-ai` and OpenCode's provider catalog, complete with OAuth/encrypted credential management, reasoning level controls, live cost analytics, and multimodal inputs.
+
+#### Milestone 6.1: Universal Provider Adapters, Credential Vault & Model Registry
+
+- [ ] Implement `OpenAICompatibleProvider` (`internal/llm/openai.go`):
+  - Support both **OpenAI Responses API** (native reasoning summaries & stateful items) and **Chat Completions SSE API** (`stream_options: {"include_usage": true}`).
+  - Preconfigured dialect profiles via base URL & header templates: OpenAI, Azure OpenAI, OpenRouter, Groq, Together, Fireworks, DeepSeek, xAI, Mistral, Ollama (with live `/api/tags` local model auto-discovery), vLLM, and LM Studio.
+- [ ] Implement enterprise cloud adapters (`internal/llm/bedrock.go`, `internal/llm/vertex.go`):
+  - AWS Bedrock Converse Stream API using AWS SDK/SigV4 credential chain (`AWS_PROFILE`, STS, SSO).
+  - Google Vertex AI Gemini & Anthropic-on-Vertex endpoints using Application Default Credentials (ADC).
+- [ ] Implement encrypted credential vault & auth CLI (`internal/auth`):
+  - Store API keys and OAuth tokens in OS keychain (`keyring` / Windows Credential Manager / macOS Keychain / Secret Service) with encrypted file fallback (`~/.config/loki/auth.json`, mode `0600`).
+  - Support multi-profile credentials and interactive login flows (`loki auth login`, `loki auth list`, `loki auth logout`, `/connect` TUI modal).
+- [ ] Implement offline-first Model Registry (`internal/llm/registry.go`):
+  - Embedded default catalog + optional `loki models refresh` sync from `models.dev`-compatible JSON schema; zero background daemon heap overhead when querying inactive models.
+  - Track model capabilities (`supports_tools`, `supports_vision`, `supports_thinking`, `supports_prompt_cache`, `context_window`, `max_output_tokens`, `input_cost_per_mtok`, `output_cost_per_mtok`, `cache_read_cost_per_mtok`).
+  - Support provider/model failover chains and `LOKI_MODEL` / per-agent overrides (`provider/model-id`).
+
+#### Milestone 6.2: Extended Thinking / Reasoning Traces & Cost Telemetry
+
+- [ ] Add unified `ThinkingLevel` parameter (`off`, `minimal`, `low`, `medium`, `high`, `xhigh`) on session config, per-turn requests, and TUI hotkey (`Shift+Tab` or `Ctrl+T` configurable):
+  - Map cleanly to Anthropic `thinking.budget_tokens`, Gemini `thinkingConfig.thinkingBudget` / `thinkingLevel`, and OpenAI `reasoning.effort`.
+- [ ] Extend `llm.StreamChunk`, `events.Broker`, and `protocol.MessageEnvelope`:
+  - Add `ChunkThinkingDelta` / `thinking.delta` event stream so thinking traces render in dedicated collapsible panels in TUI, VS Code, Neovim, and Web UI without polluting final assistant prose.
+- [ ] Implement token & USD cost accounting (`internal/store` + `loki stats`):
+  - Persist `input_tokens`, `output_tokens`, `cache_read_tokens`, `cache_write_tokens`, `thinking_tokens`, and computed USD cost per message and per session in SQLite.
+  - Add `loki stats [--days N] [--project]` CLI command displaying model breakdowns, cache-hit savings, and daily spend (`opencode stats` parity).
+
+#### Milestone 6.3: Multimodal Attachments & Clipboard Pipeline
+
+- [ ] Extend `llm.ContentBlock`, `agent.ContentBlock`, and SQLite message blobs to support typed binary attachments (`image/png`, `image/jpeg`, `image/webp`, `image/gif`, `application/pdf`):
+  - Automatically encode base64 inline blocks for Anthropic, Gemini (`inlineData`), and OpenAI (`input_image`), and reject cleanly with actionable warnings if the active model lacks vision support.
+  - Externalize large attachment payloads (>64KB) via `internal/store/artifacts.go` so daemon RAM stays flat.
+- [ ] Multi-surface image & file ingestion:
+  - CLI positional/flag attachments (`loki -f screenshot.png "fix this layout"`).
+  - Prompt `@path/to/image.png` parser across CLI, TUI, Web, and IDE extensions.
+  - Transient system clipboard reader in CLI/TUI (`Ctrl+V` / paste event spawns ephemeral OS helper or native clipboard call to capture PNG bytes/file paths and exits immediately).
+
+---
+
+### Phase 7: Tree-Structured Sessions, Time-Travel Undo & Input Queues
+
+**Objective:** Upgrade Loki's linear conversation log into a non-destructive branching DAG (matching Pi's `/tree` and `/fork`), pair it with filesystem shadow Git snapshots for instant `/undo` / `/redo` (matching OpenCode), and support Pi's dual steering vs. follow-up message queues.
+
+#### Milestone 7.1: Session Tree DAG, Branching & Pi JSONL Interop
+
+- [ ] Upgrade SQLite session storage schema (`internal/store`):
+  - Add `parent_id`, `branch_label`, `entry_type` (`message`, `compaction`, `branch_summary`, `custom`, `snapshot_ref`), and `sessions.head_node_id` pointer.
+  - Write idempotent migration preserving existing flat Phase 1–5 sessions as linear chains (`parent_id = prev_id`).
+- [ ] Implement tree traversal & branch context linearization (`internal/session/tree.go`):
+  - Reconstruct active LLM context by walking `head_node_id -> root`, respecting compaction checkpoints and branch summaries along that path.
+  - Automatic branch summary generation (optional toggle) when switching between sibling branches so insights from abandoned explorations carry forward concisely.
+- [ ] Tree UI & CLI/slash commands:
+  - `/tree`: Interactive ASCII tree navigator in TUI & Web dashboard showing user prompts, branch points, timestamps, bookmarked labels, and branch folding; select any node to rewind/switch branch non-destructively.
+  - `/fork [<node-id>]`: Spin an earlier branch point out into a new independent `session_id`.
+  - `/clone`: Duplicate the active branch history into a fresh session.
+  - JSONL importer/exporter (`loki session import <file.jsonl>`, `loki session export <id> --format jsonl`) compatible with Pi's session tree format.
+
+#### Milestone 7.2: Shadow Git Snapshots, Atomic `/undo` & `/redo`
+
+- [ ] Implement transient shadow Git snapshot engine (`internal/snapshot`):
+  - Initialize an isolated bare/shadow git object repository per workspace (`~/.loki/snapshots/<workspace-hash>.git`) using `GIT_DIR` + `GIT_WORK_TREE`—**never touches the user's real `.git/index`, `HEAD`, or commit history**, and honors `.gitignore` / oversized-binary exclusions.
+  - Run `git write-tree` / `git read-tree` as spawn-and-die subprocesses (0 residual daemon heap) before and after every turn or file-mutating tool group, storing resulting tree OIDs in SQLite `snapshots` linked to message tree nodes.
+- [ ] Atomic `/undo`, `/redo`, and `/diff` commands:
+  - `/undo [steps]`: Restores modified, deleted, AND newly created files back to the target snapshot state AND simultaneously moves session `head_node_id` back to the pre-turn node (with redo stack preserved!).
+  - `/redo [steps]`: Re-applies the undone filesystem snapshot and advances `head_node_id`.
+  - `/diff [<node-id>]`: Computes and displays unified colored diffs across all files touched in a turn or across the entire session in TUI / Web / IDE diff panels.
+  - Snapshot garbage collection policy (prune unreferenced tree objects older than configurable TTL, e.g. 14 days).
+
+#### Milestone 7.3: Mid-Run Steering & Follow-Up Message Queues
+
+- [ ] Extend `agentd` session input pipeline (`internal/session`, `internal/agent`):
+  - **Steering Queue (`mode: "steer"`):** Sent via `Enter` while the agent is executing tools or streaming. Delivered at the next tool boundary: after the currently executing tool finishes, remaining queued `tool_use` calls in that assistant turn are marked skipped (`"Interrupted by user steering"`) and the steering message enters context immediately so the model course-corrects without losing session state.
+  - **Follow-Up Queue (`mode: "follow_up"`):** Sent via `Alt+Enter`. Held in FIFO order until the current run naturally completes (`end_turn`), then automatically dispatched as the next turn.
+- [ ] Client UX & Queue Control:
+  - Visual queue badge in TUI, VS Code, and Web showing pending steered vs. queued follow-up prompts.
+  - `Alt+Up` / `/queue pop` restores queued messages back into the input box for editing; config flag `queue_delivery` (`one-at-a-time` vs `all`).
+
+---
+
+### Phase 8: Native LSP, Expanded Tooling, Skills (`SKILL.md`) & Agent Modes
+
+**Objective:** Give Loki semantic compiler/IDE intelligence via shared LSP servers, complete OpenCode's built-in toolset, implement the open `SKILL.md` progressive-disclosure standard, introduce `plan` vs `build` primary modes with declarative custom agents, and allow pluggable context/compaction hooks.
+
+#### Milestone 8.1: Shared Daemon-Managed LSP Client Engine (`internal/lsp`)
+
+- [ ] Implement centralized LSP Manager in `agentd` (mirroring `internal/mcp`'s shared single-instance lifecycle):
+  - Auto-discover or load explicit definitions (`~/.config/loki/lsp.json`) for major servers: `gopls`, `typescript-language-server`, `pyright`/`basedpyright`, `rust-analyzer`, `clangd`, `lua-language-server`, `jdtls`.
+  - **Resource-Budget Guardrail (Lazy Start & Idle Eviction):** LSP servers ONLY spawn when an active session touches a matching workspace language, share one instance per `(language, workspace_root)` across all clients, and automatically terminate after configurable inactivity (e.g., 15 minutes) so daemon idle memory budget stays intact.
+- [ ] Expose semantic tools & post-edit feedback loop:
+  - `LspTool` supporting `goToDefinition`, `findReferences`, `hover`, `documentSymbol`, `workspaceSymbol`, `goToImplementation`, `incomingCalls`, and `outgoingCalls`.
+  - **Automatic Post-Edit Diagnostics:** After `EditTool`, `WriteTool`, or `PatchTool` modifies a file, query `textDocument/publishDiagnostics` / pull diagnostics (bounded wait, e.g. 1.5s) and append newly introduced compiler/type errors directly into the tool result so the agent self-heals immediately.
+
+#### Milestone 8.2: Expanded Tool Catalog, Auto-Formatters & Streamable MCP
+
+- [ ] Implement additional stateless built-in tools (`internal/tools`):
+  - `WebFetchTool`: Transient HTTP fetch + HTML-to-Markdown/text readability extraction routed through the 500-line / 40KB Ingestion Truncation Gate.
+  - `WebSearchTool`: Pluggable search adapter (Tavily, Exa, Brave, DuckDuckGo, or custom MCP/HTTP endpoint).
+  - `MultiEditTool` / `PatchTool`: Atomic multi-hunk or multi-file exact-replacement transaction (all-or-nothing rollback on validation failure).
+  - `TodoWriteTool` / `TodoReadTool`: Structured session task list persisted in SQLite and synced via `session.todos_updated` events to TUI/VS Code/Web panels.
+  - `QuestionTool`: Structured single-select / multi-select clarification prompt emitted to attached clients (matching OpenCode's `question` tool & Antigravity's structured UX).
+- [ ] Post-edit auto-formatter pipeline (`internal/tools/formatter.go`):
+  - Configurable map of file globs -> transient formatter commands (`*.go -> gofmt`, `*.ts,*.tsx -> prettier / biome`, `*.py -> ruff format`, `*.rs -> rustfmt`), executed via spawn-and-die `os/exec` immediately after approved writes.
+- [ ] Complete MCP parity (`internal/mcp`):
+  - Add **Streamable HTTP (`http`)** transport alongside `stdio` and legacy `sse`, plus OAuth 2.1 dynamic client auth & bearer headers for remote MCP servers.
+  - Add CLI management (`loki mcp add`, `loki mcp list`, `loki mcp auth`, `loki mcp remove`) and per-agent MCP tool filtering.
+
+#### Milestone 8.3: Progressive-Disclosure Skills (`SKILL.md`) & Slash Command Templates
+
+- [ ] Implement Agent Skills loader (`internal/skills`):
+  - Full compatibility with the open **`SKILL.md` specification** (YAML frontmatter `name`, `description`, `allowed-tools`, `disable-model-invocation` + Markdown body + relative `scripts/`, `references/`, `assets/`).
+  - Discovery paths: `~/.config/loki/skills/`, `~/.agents/skills/`, `~/.claude/skills/`, `<repo>/.loki/skills/`, `<repo>/.agents/skills/`.
+  - **Prompt-Cache-Friendly Progressive Disclosure:** Only concise `<available_skills>` (`name`, `description`, `path`) metadata enters the static cached system prompt prefix. Full instructions load on demand when the agent invokes `LoadSkillTool` (or user types `/skill:<name>`).
+- [ ] Implement Markdown Prompt & Command Templates (`internal/commands`):
+  - Discovery paths: `~/.config/loki/commands/*.md`, `<repo>/.loki/commands/*.md`, and `~/.pi/agent/prompts/*.md` compatibility.
+  - Template expansion engine supporting `$ARGUMENTS`, positional parameters (`$1..$N`, `$@`), `@filepath` inline file/image inclusion, and `!<command>` dynamic shell context injection.
+  - Configurable `agent`, `model`, and `subtask: true` frontmatter so custom commands can dispatch straight into isolated subagents.
+
+#### Milestone 8.4: Primary Modes (`plan`/`build`), Custom Agents & Pluggable Compaction
+
+- [ ] Implement Primary Modes (`build` vs. `plan`) toggled instantaneously with `Tab`:
+  - **`build` mode:** Full workspace modification & bash access governed by configured permission policy.
+  - **`plan` mode:** Read-only & research-focused system prompt override + tool/permission guard denying file writes/mutations outside explicit `.loki/plans/*.md` design docs unless user promotes/approves.
+- [ ] Declarative Custom Agent Profiles (`.loki/agents/*.md`, `~/.config/loki/agents/*.md`):
+  - Frontmatter fields: `name`, `description`, `mode` (`primary` | `subagent` | `all`), `model`, `thinking_level`, `temperature`, `max_steps`, `tools` allow/deny wildcards, `permissions` overrides, `mcp_servers`, and `runtime` (binding either Loki ReAct or an external runtime like LangGraph!).
+  - Built-in default subagents: `@explore` (fast read-only codebase scout on lightweight model), `@general` (isolated full-capability worker), `@reviewer` (diff/security auditor), plus interactive parent-child session drill-down in TUI/IDE.
+- [ ] Pluggable Context Engineering & Compaction Hooks (Pi parity):
+  - Expose lifecycle intercepts (`before_agent_start`, `context.transform`, `session_before_compact`) to both Lua plugins (`plugins/lua`) and RPC/SDK extensions.
+  - Support custom compaction strategies (topic-aware summarization, custom summarization model override, pinned anchor messages immune to pruning).
+
+---
+
+### Phase 9: Native External Agent Runtimes — LangGraph, A2A, ACP & SDKs
+
+**Objective:** Make `agentd` a **universal runtime host** rather than a single-loop monolith. Support running external and graph-based agents—especially **LangGraph**—natively as first-class sessions or `@mention` subagents, expose Loki over **ACP** and **A2A**, and match Pi/OpenCode's headless CLI, RPC, HTTP server, and SDK modes.
+
+#### Milestone 9.1: Polymorphic `AgentRuntime` Abstraction (`internal/runtime`)
+
+- [ ] Decouple `internal/session` from directly owning only `internal/agent.Engine` by introducing a clean driver interface:
+  ```go
+  type AgentRuntime interface {
+      ID() string
+      Capabilities() RuntimeCapabilities // streaming, interrupts, time_travel, branching
+      StartRun(ctx context.Context, req RunRequest) (<-chan RuntimeEvent, error)
+      ResumeInterrupt(ctx context.Context, threadID, interruptID string, payload any) (<-chan RuntimeEvent, error)
+      SteerOrCancel(ctx context.Context, threadID string, action ControlAction) error
+      InspectState(ctx context.Context, threadID string) (*RuntimeSnapshot, error)
+  }
+  ```
+- [ ] Wrap Loki's existing Go ReAct loop as `NativeReActRuntime` (the zero-overhead default).
+- [ ] Normalize all runtime backends into Loki's existing `internal/events.Broker`, SQLite `store`, and TUI/VS Code/Neovim/Web viewports—so a **LangGraph**, **OpenAI Agents SDK**, **Google ADK**, or **CrewAI** agent streams tokens, node graphs, tool calls, diffs, and approval modals identically in every Loki UI.
+
+#### Milestone 9.2: First-Class Native LangGraph Support (`internal/runtime/langgraph`)
+
+- [ ] **Two Seamless Execution Topologies:**
+  1. **Local Managed Graph Supervisor (`langgraph.json` / `loki.json`):** Configure local Python (`uv run langgraph dev` / `uvicorn` ASGI worker) or TypeScript (`npx @langchain/langgraph-cli`) projects. `agentd` auto-spawns the local LangGraph server on demand using OS process-group isolation (`Setpgid` / Windows Job Objects), streams stderr logs cleanly via `slog`, and **auto-stops idle graph workers** after inactivity so Python/Node RAM never leaks into idle system footprint.
+  2. **Remote LangGraph Platform / Self-Hosted Agent Server:** Attach directly to any remote LangGraph endpoint (`url`, `assistant_id`, bearer/API key from `internal/auth`) using the official **Agent Protocol** REST + SSE specification.
+- [ ] **Full LangGraph Protocol & Semantic Feature Mapping:**
+  - **Assistants Discovery:** Auto-list compiled graphs/assistants (`GET /assistants/search`) as selectable Loki models/agents (`@langgraph:<assistant_id>` or `/agent` picker).
+  - **Threads & Checkpointer Synchronization:** Map each Loki `session_id` (and `/fork` branch) cleanly to a LangGraph `thread_id`; expose `checkpoint_id` & `checkpoint_ns` inside Loki's `/tree` view so time-traveling a Loki node can also replay/rewind LangGraph checkpointer state (`POST /threads/{id}/state` / `checkpoint_id` resume).
+  - **Multi-Mode SSE Streaming Translation:** Subscribe to `stream_mode: ["messages", "updates", "values", "custom", "events"]`:
+    - `messages` deltas -> Loki `message.delta` / `thinking.delta`.
+    - `updates` / subgraph node transitions -> new structured `graph.node_started` & `graph.node_finished` events rendered as live graph execution pipelines in TUI/Web/VS Code!
+    - `values` / state channel snapshots -> inspectable JSON State Drawer in TUI/Web UI (plus LangSmith trace deep-link if trace metadata is present).
+  - **Native `interrupt()` -> Loki Permission & HIL Handshake:** Detect `__interrupt__` payloads mid-run, suspend session into `AwaitingPermission` / `AwaitingInput`, surface rich prompt/choice/edit cards in CLI/TUI/VS Code/Neovim/Web, and send `command: {"resume": <user_decision>}` cleanly back to `/threads/{id}/runs/stream`.
+- [ ] **Bidirectional Loki Tool Bridge (Embedded MCP Endpoint for External Graphs):**
+  - Expose `agentd`'s workspace capabilities (`Read`, `Glob`, `Grep`, `Edit`, `Write`, `Bash`, `LspTool`) over a local authenticated MCP server URL (`http://127.0.0.1:<ephemeral-port>/mcp`) that spawned LangGraph Python/JS agents can mount automatically.
+  - Result: **LangGraph Python/TS agents gain Loki's zero-index lazy retrieval, 500-line output truncation gate, interactive permission prompts, and shadow Git `/undo` safety automatically!**
+
+#### Milestone 9.3: Bidirectional ACP (Agent Client Protocol) & A2A Integration
+
+- [ ] **Loki as an ACP Server (`loki acp`):**
+  - Implement JSON-RPC 2.0 over `stdio` compliant with the open **Agent Client Protocol** (`initialize`, `session/new`, `session/load`, `session/prompt`, `session/cancel`, `session/update`, `session/request_permission`).
+  - Bridges directly to `agentd` over local IPC so **Zed**, JetBrains IDEs, Emacs, and ACP-compatible editors connect natively while still sharing Loki's persistent sessions and MCP pool.
+- [ ] **Loki as an ACP & A2A Host (`internal/runtime/a2a`, `internal/runtime/acp`):**
+  - Discover external agents via standard **A2A Agent Cards** (`/.well-known/agent.json`) and A2A JSON-RPC task/artifact streaming (supporting Google ADK, OpenAI Agents SDK A2A wrappers, CrewAI, AutoGen, and remote LangGraph `/a2a/{assistant_id}` endpoints).
+  - Integrate external ACP/A2A runtimes with `internal/orchestrator` so a parent Loki planner can coordinate native Go subagents + LangGraph + A2A specialists behind unified workspace file reservations (`internal/orchestrator/reservations.go`).
+
+#### Milestone 9.4: Headless CI, HTTP Agent Server, NDJSON RPC & Multi-Language SDKs
+
+- [ ] **Headless One-Shot & CI Mode (`loki run` / `loki -p`):**
+  - `loki run "<prompt>" [--agent <name>] [--model <id>] [--file <path>...] [--format text|json] [--attach <url>] [--session <id>]` matching both `opencode run` and `pi -p`.
+  - Clean structured exit codes, stdin piping (`git diff | loki run "review this"`), and NDJSON event output for CI/CD automation.
+- [ ] **Headless HTTP / Agent Protocol Server (`loki serve` / `agentd --http`):**
+  - Expose OpenAPI-documented REST + SSE endpoints covering both OpenCode-style session routes AND Agent Protocol `/assistants`, `/threads`, `/runs` routes with bearer/mTLS auth (`internal/web`).
+- [ ] **Pi-Compatible Stdio NDJSON RPC Mode (`loki --mode rpc`):**
+  - Accept line-delimited JSON commands (`prompt`, `steer`, `follow_up`, `abort`, `compact`, `get_state`, `set_model`, `new_session`, `switch_branch`) over stdin and emit structured JSON events over stdout so editors or custom wrappers can embed Loki in any language.
+- [ ] **First-Class Client SDKs:**
+  - Harden Go `pkg/client` for embedded & daemon-attached usage (matching `createAgentSession()` ergonomics).
+  - Add lightweight zero-dependency TypeScript (`sdk/typescript`) and Python (`sdk/python`) client packages targeting `agentd` HTTP/IPC/RPC.
+
+---
+
+### Phase 10: Rich TUI Polish, Extension Packages & Sharing Workflows
+
+**Objective:** Complete the end-user craft across terminal UX, customizable themes/keybindings, shareable plugin packages, and team/GitHub workflows so Loki feels as cohesive and hackable as both Pi and OpenCode.
+
+#### Milestone 10.1: Next-Gen TUI Ergonomics, Vim Mode, Themes & Keybindings
+
+- [ ] **Full Vim Keybinding Mode & External `$EDITOR` Integration:**
+  - Optional `vim` modal input editor (`INSERT` / `NORMAL` / `VISUAL`, `hjkl`, motions, operators) + `Ctrl+X Ctrl+E` (or `/editor`) to compose large prompts in `$EDITOR` (`nvim`, `code --wait`, `notepad`) and pull contents cleanly back on save/close.
+- [ ] **Live Theme Engine (`internal/tui/themes.go`):**
+  - Built-in theme pack (Tokyo Night, Catppuccin Mocha/Latte, Gruvbox, Dracula, Nord, One Dark, Solarized, System ANSI) + custom JSON/TOML themes (`~/.config/loki/themes/*.json` with variable inheritance matching Pi/OpenCode).
+  - `/themes` interactive live-preview switcher & `/reload` hot-reload without restarting `agentd`.
+- [ ] **Customizable Keybindings & Leader Workflows:**
+  - Load user overrides from `~/.config/loki/keybindings.json` supporting OpenCode leader chords (`Ctrl+X ...`) and Pi shortcuts (`Ctrl+L` model selector, `Shift+Tab` mode/thinking cycle, `Ctrl+O` toggle collapsible tool/thinking bodies, `Ctrl+R` fuzzy session search, `Escape` abort).
+  - `/hotkeys` modal rendering active bindings cleanly.
+- [ ] **Interactive Autocomplete & Rich Session Widgets:**
+  - Real-time fuzzy popup completions in input box for `/` slash commands + templates, `@` workspace files + agents/subagents + MCP resources + LangGraph assistants.
+  - Persistent status footer showing active agent mode (`BUILD` / `PLAN` / `LANGGRAPH`), active model + thinking level, context window bar (`%` used + tokens), and cumulative session USD cost.
+  - Live Graph / Multi-Agent Pipeline visualizer widget when running `LangGraphRuntime` or `internal/orchestrator`.
+
+#### Milestone 10.2: Shareable Package Manager (`loki pkg`) & Extended Lua Extension API
+
+- [ ] Expand `plugins/api` & `plugins/lua` for complete OpenCode/Pi parity:
+  - Lifecycle & pipeline hooks: `before_agent_start`, `context.transform`, `session.before_compact`, `tool.execute.before` (can rewrite args or short-circuit), `tool.execute.after` (post-process/redact output), `session.tree.before_branch`.
+  - UI & command registration: `loki.commands.register(name, opts, fn)`, `loki.tui.register_widget(...)`, `loki.themes.register(...)`, custom interactive dialogs.
+  - Custom runtime registration: allow Lua plugins or manifest descriptors to wire local HTTP/NDJSON external agents into `internal/runtime`.
+- [ ] Implement declarative Package Manager (`loki pkg` / `loki install`):
+  - Install, update, pin, list, and remove community/team extension bundles from Git URLs, tarballs, or local directories (`--global` vs `--project` in `.loki/packages.json`).
+  - A single package can bundle `SKILL.md` directories, `.loki/agents/*.md`, `.loki/commands/*.md`, `plugins/*.lua`, themes, and `langgraph.json` templates—with explicit capability summary displayed before activation.
+
+#### Milestone 10.3: Sharing, Onboarding (`/init`, `/connect`) & CI/GitHub Automation
+
+- [ ] **Privacy-Safe Session Sharing (`/share`, `/unshare`, `/export`):**
+  - `/export [path] [--format md|html|jsonl]`: Generate clean Markdown, standalone single-file dark/light HTML transcript (no external CDN deps), or Pi-compatible JSONL.
+  - `/share` & `/unshare`: Mandatory secret/credential scrubbing pass (API keys, JWTs, high-entropy tokens, `.env` values) before publishing to configured share backend (local web gateway permalink, GitHub Gist, S3/R2, or custom team endpoint) with instant revocation via `/unshare`.
+- [ ] **Guided Onboarding (`/init`, `/connect`):**
+  - `/init`: Scans workspace build files (`go.mod`, `package.json`, `pyproject.toml`, `Cargo.toml`, `langgraph.json`) using lazy read tools and drafts/updates tailored `AGENTS.md`.
+  - `/connect`: Interactive terminal/UI wizard for provider API keys, OAuth login, Ollama endpoint verification, and optional LangGraph server registration.
+- [ ] **GitHub CI & PR Automation (`loki github`):**
+  - `loki github install` generates `.github/workflows/loki.yml` allowing `@loki` mentions in PR comments and issues to execute `loki run` headlessly inside CI, run tests, commit fixes/patches, and post structured PR review comments.
+
+---
+
 ## 4. Architecture & Package Alignment Matrix
 
 | Package Path           | Primary Subsystem      | Corresponding Milestone | Key Responsibilities                                                              |
@@ -420,8 +712,15 @@ The roadmap is strictly guided by the architectural invariants defined in `docs/
 | `internal/persistence` | SQLite Storage         | 1.7                     | Schema migrations, session/message records, artifact disk manager                 |
 | `internal/config`      | Configuration          | 0.1, 1.6, 2.4           | Config file loader, permission rules, Agents.md search order                      |
 | `plugins/api`          | Plugin Interface       | 2.5                     | Capability API contracts for guest Lua plugins                                    |
-| `plugins/lua`          | Lua Runtime            | 2.5                     | Embedded `gopher-lua` VM, capability export bindings, hook runner                 |
-| `pkg/client`           | Public Client SDK      | 2.1, 3.2, 3.3           | Go client library for third-party tools, IDEs, and external integrations          |
+| `plugins/lua`          | Lua Runtime            | 2.5, 8.4, 10.2          | Embedded `gopher-lua` VM, capability export bindings, hook runner                 |
+| `pkg/client`           | Public Client SDK      | 2.1, 3.2, 3.3, 9.4      | Go client library for third-party tools, IDEs, and external integrations          |
+| `internal/auth`        | Credential Vault       | 6.1                     | OS keychain + encrypted `auth.json` profiles, OAuth tokens, Bedrock/Vertex auth   |
+| `internal/snapshot`    | Shadow Git Snapshots   | 7.2                     | Isolated shadow Git object store for atomic `/undo`, `/redo`, and `/diff`         |
+| `internal/lsp`         | Shared LSP Manager     | 8.1                     | Lazy-started, idle-evicted language servers, semantic tools, post-edit diagnostics |
+| `internal/skills`      | Agent Skills Loader    | 8.3                     | Progressive-disclosure `SKILL.md` discovery & command template expansion          |
+| `internal/runtime`     | External Agent Bridge  | 9.1, 9.2, 9.3           | Polymorphic `AgentRuntime`, LangGraph Agent Protocol, A2A, and ACP adapters       |
+| `sdk/typescript`       | TypeScript Client SDK  | 9.4                     | Lightweight TS/Node client targeting `agentd` HTTP/SSE and NDJSON RPC             |
+| `sdk/python`           | Python Client SDK      | 9.4                     | Lightweight Python client + LangGraph helper bridge for `agentd`                  |
 
 ---
 
@@ -436,6 +735,10 @@ The roadmap is strictly guided by the architectural invariants defined in `docs/
 | **SQLite Concurrency Contention**    | Multiple parallel agents and clients writing simultaneously could cause `SQLITE_BUSY`.          | Medium | Configure WAL mode (`PRAGMA journal_mode=WAL`), set busy timeouts to 5000ms, and dedicate a single serialized writer queue in Go.                                 |
 | **Lua Execution Starvation**         | Buggy user Lua plugins running infinite loops or consuming excessive memory.                    | Low    | Configure `SetExecutionLimit` step trap in `gopher-lua` to preempt infinite loops and enforce memory bounds per VM instance.                                      |
 | **Daemon Resource Creep**            | Over time, long-running daemons accumulate excessive memory from historical sessions.           | High   | Evict inactive session message arrays from heap after 30 minutes of idle time. Reload on-demand from SQLite when attached. Transient tools leave 0 bytes on heap. |
+| **LSP / Managed Graph RAM Bloat**    | Language servers (`gopls`, `tsserver`) or local Python LangGraph workers consume 200MB–1GB+ RAM. | High   | Strict lazy-start only on demand, single shared instance per `(kind, workspace)`, and aggressive idle shutdown TTL (15 min) + OS process-group kill so `agentd` itself stays <20MB idle. |
+| **Shadow Snapshot Disk Growth**      | Frequent pre/post-turn Git snapshots in large repos could grow `.loki/snapshots` rapidly.       | Medium | Honor `.gitignore`, enforce max single-file size threshold (e.g., 5MB) for snapshots, share deduplicated Git blob/tree objects, and run automatic TTL pruning (`git gc`). |
+| **External Runtime Hang / Divergence** | Remote/local LangGraph or A2A servers may stall mid-interrupt or emit incompatible event schemas. | High   | Isolate behind `AgentRuntime` circuit breakers/timeouts, bind `interrupt()` directly to `AwaitingPermission` recovery paths, and degrade unmapped events into inspectable JSON logs. |
+| **Secret Exposure in `/share`**      | Publishing shared transcripts could inadvertently leak `.env` keys, bearer tokens, or credentials. | High   | Mandatory multi-pass secret scanner (known provider prefixes, JWTs, connection strings, Shannon entropy filter) + interactive redaction diff review prior to upload. |
 
 ---
 
@@ -449,6 +752,9 @@ Every milestone must satisfy the following criteria prior to merging and release
 4. **Detachment & Rehydration Integrity:** Integration test demonstrating client disconnect during an active task, followed by successful re-attachment and output verification.
 5. **Memory Footprint Budget:** Daemon idle RSS must remain strictly **< 20MB** verified across 24-hour soak tests.
 6. **Zero Search Tool Leakage:** Automated verification ensuring `GrepTool` and `GlobTool` executions return all memory to the OS immediately after completion.
+7. **Undo & Snapshot Integrity (Parity Track):** Integration tests proving `/undo` and `/redo` restore exact workspace bytes (created, edited, deleted files) AND session tree `head_node_id` without altering user `.git` staging/HEAD.
+8. **External Runtime & LangGraph Conformance (Parity Track):** End-to-end integration test executing a multi-node LangGraph workflow with streaming updates, mid-graph `interrupt()` -> interactive approval -> `Command(resume=...)` completion, and checkpoint rewind.
+9. **Protocol & Headless Compatibility (Parity Track):** Automated conformance tests for ACP (`loki acp`), Pi NDJSON RPC (`--mode rpc`), and CI exit-code stability (`loki run`).
 
 ---
 
@@ -466,6 +772,11 @@ Every milestone must satisfy the following criteria prior to merging and release
 | **v0.8.0** | _Bridge_    | Phase 3 (3.2, 3.3)      | First-party Neovim and VS Code plugins                      | Neovim & VS Code attach to `agentd` and apply buffer diffs via IPC      |
 | **v0.9.0** | _Legion_    | Phase 4 (4.1, 4.2)      | Multi-agent coordination, workspace reservation             | Parallel coder and tester agents collaborate on task                    |
 | **v1.0.0** | _Omni_      | Phase 4 (4.3) + Phase 5 | Web UI, production hardening, OS packaging                  | Production release; idle daemon <20MB; full platform packaging          |
+| **v1.1.0** | _Prism_     | Phase 6 (6.1 – 6.3)     | Universal providers, auth vault, thinking traces, images    | OpenAI/Bedrock/Vertex/Ollama work identically; vision & stats live      |
+| **v1.2.0** | _Chronos_   | Phase 7 (7.1 – 7.3)     | Session tree DAG, shadow Git `/undo`/`/redo`, input queues  | `/tree` branching, atomic file+chat `/undo`, steering & follow-up queues |
+| **v1.3.0** | _Craft_     | Phase 8 (8.1 – 8.4)     | Shared LSP, full tools, `SKILL.md`, `plan`/`build`, agents  | Post-edit LSP diagnostics, progressive skills, custom `.loki/agents/`   |
+| **v1.4.0** | _Nexus_     | Phase 9 (9.1 – 9.4)     | Native LangGraph, A2A, ACP, `run`/`serve`/RPC & SDKs        | Local/remote LangGraph runs with HIL interrupts; Zed ACP & CI headless  |
+| **v1.5.0** | _Studio_    | Phase 10 (10.1 – 10.3)  | Vim TUI, themes, `loki pkg`, secret-safe `/share`, GitHub   | Shareable packages, `/share` redaction, theme/keybinding customization  |
 
 ---
 
