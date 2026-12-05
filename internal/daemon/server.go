@@ -7,14 +7,17 @@ import (
 	"log/slog"
 	"net"
 	"os"
+	"runtime"
 	"strings"
 	"sync"
+	"time"
 
 	"github.com/lokeshgoel177/loki/internal/config"
 	"github.com/lokeshgoel177/loki/internal/events"
 	"github.com/lokeshgoel177/loki/internal/ipc"
 	"github.com/lokeshgoel177/loki/internal/protocol"
 	"github.com/lokeshgoel177/loki/internal/session"
+	"github.com/lokeshgoel177/loki/internal/store"
 )
 
 // Server encapsulates the background agentd daemon runtime.
@@ -23,7 +26,10 @@ type Server struct {
 	transport ipc.Transport
 	broker    *events.EventBroker
 	sessions  *session.Manager
+	clients   *ClientRegistry
+	store     *store.Store
 	listener  net.Listener
+	startedAt time.Time
 
 	ctx    context.Context
 	cancel context.CancelFunc
@@ -49,6 +55,7 @@ func NewServer(cfg *config.Config, broker *events.EventBroker, transport ipc.Tra
 		transport: transport,
 		broker:    broker,
 		sessions:  session.NewManager(broker),
+		clients:   NewClientRegistry(),
 		ctx:       ctx,
 		cancel:    cancel,
 		conns:     make(map[net.Conn]struct{}),
@@ -86,6 +93,17 @@ func (s *Server) Start() error {
 		return fmt.Errorf("daemon: failed to write PID file: %w", err)
 	}
 
+	// 4. Open SQLite persistence store
+	if s.store == nil && s.cfg.LokiDir != "" {
+		st, err := store.Open(s.cfg.LokiDir)
+		if err != nil {
+			slog.Warn("failed to open sqlite store; continuing in-memory", "error", err)
+		} else {
+			s.store = st
+		}
+	}
+
+	s.startedAt = time.Now().UTC()
 	s.running = true
 	slog.Info("agentd started", "pid", os.Getpid(), "address", s.cfg.SocketPath)
 
@@ -126,6 +144,13 @@ func (s *Server) Stop() error {
 	// Remove PID file
 	if err := RemovePID(s.cfg.PIDFile()); err != nil {
 		slog.Warn("failed to remove PID file during shutdown", "error", err)
+	}
+
+	if s.store != nil {
+		if err := s.store.Close(); err != nil {
+			slog.Warn("failed to close sqlite store", "error", err)
+		}
+		s.store = nil
 	}
 
 	slog.Info("agentd cleanly stopped")
@@ -174,7 +199,9 @@ func (s *Server) acceptLoop() {
 
 // handleConnection manages the lifecycle of an individual client connection.
 func (s *Server) handleConnection(conn net.Conn) {
+	clientInfo := s.clients.Register(conn)
 	defer func() {
+		s.clients.Unregister(clientInfo.ID)
 		s.mu.Lock()
 		delete(s.conns, conn)
 		s.mu.Unlock()
@@ -183,22 +210,21 @@ func (s *Server) handleConnection(conn net.Conn) {
 	}()
 
 	fc := protocol.NewFramedConn(conn)
-	subscribed := make(map[string]bool)
 
 	for {
 		env, err := fc.ReadEnvelope()
 		if err != nil {
-			// Client disconnected or closed connection
+			// Client disconnected or closed connection; sessions remain running detached.
 			return
 		}
 
-		if err := s.dispatchEnvelope(fc, env, subscribed); err != nil {
+		if err := s.dispatchEnvelope(fc, env, clientInfo); err != nil {
 			return
 		}
 	}
 }
 
-func (s *Server) dispatchEnvelope(fc *protocol.FramedConn, env *protocol.MessageEnvelope, subscribed map[string]bool) error {
+func (s *Server) dispatchEnvelope(fc *protocol.FramedConn, env *protocol.MessageEnvelope, clientInfo *ClientInfo) error {
 	writeResult := func(res any) error {
 		b, err := json.Marshal(res)
 		if err != nil {
@@ -236,8 +262,16 @@ func (s *Server) dispatchEnvelope(fc *protocol.FramedConn, env *protocol.Message
 			_ = json.Unmarshal(env.Params, &params)
 		}
 		sess := s.sessions.CreateSession(params.WorkingDir, params.GitBranch)
-		if !subscribed[sess.ID] {
-			subscribed[sess.ID] = true
+		if s.store != nil {
+			_ = s.store.UpsertSession(s.ctx, store.SessionRecord{
+				ID:         sess.ID,
+				WorkingDir: params.WorkingDir,
+				GitBranch:  params.GitBranch,
+				State:      string(sess.State),
+			})
+		}
+		if !clientInfo.Subscribed[sess.ID] {
+			s.clients.Subscribe(clientInfo.ID, sess.ID)
 			s.forwardSessionEvents(fc, sess.ID)
 		}
 		return writeResult(map[string]string{"session_id": sess.ID})
@@ -253,11 +287,153 @@ func (s *Server) dispatchEnvelope(fc *protocol.FramedConn, env *protocol.Message
 		if !ok {
 			return writeErr(protocol.ErrCodeInvalidParams, "session not found")
 		}
-		if !subscribed[sess.ID] {
-			subscribed[sess.ID] = true
+		if !clientInfo.Subscribed[sess.ID] {
+			s.clients.Subscribe(clientInfo.ID, sess.ID)
 			s.forwardSessionEvents(fc, sess.ID)
 		}
 		return writeResult(map[string]any{"session_id": sess.ID, "state": sess.State})
+
+	case "session.attach":
+		var params struct {
+			SessionID  string `json:"session_id"`
+			AfterSeqID uint64 `json:"after_seq_id"`
+		}
+		if err := json.Unmarshal(env.Params, &params); err != nil || params.SessionID == "" {
+			return writeErr(protocol.ErrCodeInvalidParams, "session_id is required")
+		}
+
+		var sessState string
+		var workingDir string
+		if sess, ok := s.sessions.Get(params.SessionID); ok {
+			sessState = string(sess.State)
+			workingDir = sess.WorkingDir
+		} else if s.store != nil {
+			rec, err := s.store.GetSession(s.ctx, params.SessionID)
+			if err != nil {
+				return writeErr(protocol.ErrCodeInvalidParams, "session not found")
+			}
+			sessState = rec.State
+			workingDir = rec.WorkingDir
+		} else {
+			return writeErr(protocol.ErrCodeInvalidParams, "session not found")
+		}
+
+		var messages []store.MessageRecord
+		if s.store != nil {
+			messages, _ = s.store.ListMessages(s.ctx, params.SessionID)
+		}
+		var replay []*protocol.MessageEnvelope
+		if s.broker != nil {
+			replay = s.broker.GetReplay(params.SessionID, params.AfterSeqID)
+		}
+
+		if !clientInfo.Subscribed[params.SessionID] {
+			s.clients.Subscribe(clientInfo.ID, params.SessionID)
+			s.forwardSessionEvents(fc, params.SessionID)
+		}
+
+		return writeResult(map[string]any{
+			"session_id":    params.SessionID,
+			"state":         sessState,
+			"working_dir":   workingDir,
+			"messages":      messages,
+			"replay_events": replay,
+		})
+
+	case "session.list":
+		type sessionSummary struct {
+			ID         string `json:"id"`
+			WorkingDir string `json:"working_dir"`
+			State      string `json:"state"`
+			Active     bool   `json:"active"`
+		}
+		byID := make(map[string]sessionSummary)
+		if s.store != nil {
+			if recs, err := s.store.ListSessions(s.ctx); err == nil {
+				for _, r := range recs {
+					byID[r.ID] = sessionSummary{
+						ID:         r.ID,
+						WorkingDir: r.WorkingDir,
+						State:      r.State,
+					}
+				}
+			}
+		}
+		for _, sess := range s.sessions.List() {
+			byID[sess.ID] = sessionSummary{
+				ID:         sess.ID,
+				WorkingDir: sess.WorkingDir,
+				State:      string(sess.State),
+				Active:     true,
+			}
+		}
+		list := make([]sessionSummary, 0, len(byID))
+		for _, item := range byID {
+			list = append(list, item)
+		}
+		return writeResult(list)
+
+	case "session.kill":
+		var params struct {
+			SessionID string `json:"session_id"`
+		}
+		if err := json.Unmarshal(env.Params, &params); err != nil || params.SessionID == "" {
+			return writeErr(protocol.ErrCodeInvalidParams, "session_id is required")
+		}
+		if err := s.sessions.Terminate(params.SessionID); err != nil {
+			return writeErr(protocol.ErrCodeInvalidParams, err.Error())
+		}
+		if s.store != nil {
+			if rec, err := s.store.GetSession(s.ctx, params.SessionID); err == nil {
+				rec.State = string(session.StateTerminated)
+				_ = s.store.UpsertSession(s.ctx, *rec)
+			}
+		}
+		return writeResult(map[string]string{"status": "terminated"})
+
+	case "session.logs":
+		var params struct {
+			SessionID string `json:"session_id"`
+		}
+		if err := json.Unmarshal(env.Params, &params); err != nil || params.SessionID == "" {
+			return writeErr(protocol.ErrCodeInvalidParams, "session_id is required")
+		}
+		var messages []store.MessageRecord
+		if s.store != nil {
+			messages, _ = s.store.ListMessages(s.ctx, params.SessionID)
+		}
+		return writeResult(messages)
+
+	case "session.compact":
+		var params struct {
+			SessionID string `json:"session_id"`
+			Focus     string `json:"focus"`
+		}
+		if err := json.Unmarshal(env.Params, &params); err != nil || params.SessionID == "" {
+			return writeErr(protocol.ErrCodeInvalidParams, "session_id is required")
+		}
+		if _, ok := s.sessions.Get(params.SessionID); !ok {
+			return writeErr(protocol.ErrCodeInvalidParams, "session not found")
+		}
+		if s.broker != nil {
+			_, _ = s.broker.Publish(fmt.Sprintf("session.%s.session.compacted", params.SessionID), params.SessionID, map[string]any{
+				"session_id": params.SessionID,
+				"focus":      params.Focus,
+			})
+		}
+		return writeResult(map[string]string{"status": "compacted"})
+
+	case "daemon.status":
+		var ms runtime.MemStats
+		runtime.ReadMemStats(&ms)
+		return writeResult(map[string]any{
+			"pid":               os.Getpid(),
+			"uptime_seconds":    int64(time.Since(s.startedAt).Seconds()),
+			"active_sessions":   s.sessions.Count(),
+			"connected_clients": s.clients.Count(),
+			"alloc_bytes":       ms.Alloc,
+			"sys_bytes":         ms.Sys,
+		})
 
 	case "session.prompt":
 		var params struct {

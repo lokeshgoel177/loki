@@ -211,6 +211,107 @@ func (c *Client) CancelSession(ctx context.Context, sessionID string) error {
 	return err
 }
 
+// SessionSummary describes a session returned by ListSessions.
+type SessionSummary struct {
+	ID         string `json:"id"`
+	WorkingDir string `json:"working_dir"`
+	State      string `json:"state"`
+	Active     bool   `json:"active"`
+}
+
+// AttachSnapshot contains SQLite state and buffered replay events on attach.
+type AttachSnapshot struct {
+	SessionID    string                      `json:"session_id"`
+	State        string                      `json:"state"`
+	WorkingDir   string                      `json:"working_dir"`
+	Messages     []json.RawMessage           `json:"messages"`
+	ReplayEvents []*protocol.MessageEnvelope `json:"replay_events"`
+}
+
+// DaemonStatusInfo holds daemon runtime metrics.
+type DaemonStatusInfo struct {
+	PID              int    `json:"pid"`
+	UptimeSeconds    int64  `json:"uptime_seconds"`
+	ActiveSessions   int    `json:"active_sessions"`
+	ConnectedClients int    `json:"connected_clients"`
+	AllocBytes       uint64 `json:"alloc_bytes"`
+	SysBytes         uint64 `json:"sys_bytes"`
+}
+
+// AttachSession attaches to a running or completed session and retrieves replay state.
+func (c *Client) AttachSession(ctx context.Context, sessionID string, afterSeqID uint64) (*AttachSnapshot, error) {
+	res, err := c.Call(ctx, "session.attach", map[string]any{
+		"session_id":   sessionID,
+		"after_seq_id": afterSeqID,
+	})
+	if err != nil {
+		return nil, err
+	}
+	var snap AttachSnapshot
+	if err := json.Unmarshal(res, &snap); err != nil {
+		return nil, err
+	}
+	return &snap, nil
+}
+
+// ListSessions returns active and historical sessions.
+func (c *Client) ListSessions(ctx context.Context) ([]SessionSummary, error) {
+	res, err := c.Call(ctx, "session.list", nil)
+	if err != nil {
+		return nil, err
+	}
+	var out []SessionSummary
+	if err := json.Unmarshal(res, &out); err != nil {
+		return nil, err
+	}
+	return out, nil
+}
+
+// KillSession terminates a running session.
+func (c *Client) KillSession(ctx context.Context, sessionID string) error {
+	_, err := c.Call(ctx, "session.kill", map[string]string{
+		"session_id": sessionID,
+	})
+	return err
+}
+
+// GetLogs returns stored message records for a session.
+func (c *Client) GetLogs(ctx context.Context, sessionID string) ([]json.RawMessage, error) {
+	res, err := c.Call(ctx, "session.logs", map[string]string{
+		"session_id": sessionID,
+	})
+	if err != nil {
+		return nil, err
+	}
+	var out []json.RawMessage
+	if err := json.Unmarshal(res, &out); err != nil {
+		return nil, err
+	}
+	return out, nil
+}
+
+// CompactSession triggers context compaction on an active session.
+func (c *Client) CompactSession(ctx context.Context, sessionID, focus string) error {
+	_, err := c.Call(ctx, "session.compact", map[string]string{
+		"session_id": sessionID,
+		"focus":      focus,
+	})
+	return err
+}
+
+// DaemonStatus queries daemon uptime, active sessions, and memory consumption.
+func (c *Client) DaemonStatus(ctx context.Context) (*DaemonStatusInfo, error) {
+	res, err := c.Call(ctx, "daemon.status", nil)
+	if err != nil {
+		return nil, err
+	}
+	var out DaemonStatusInfo
+	if err := json.Unmarshal(res, &out); err != nil {
+		return nil, err
+	}
+	return &out, nil
+}
+
 // RenderStream consumes streaming notifications until the session finishes,
 // fails, or ctx is cancelled, printing deltas and tool progress to out.
 func RenderStream(ctx context.Context, c *Client, sessionID string, out io.Writer) error {

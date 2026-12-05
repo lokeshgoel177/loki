@@ -31,6 +31,7 @@ func (m *Manager) CreateSession(workingDir, gitBranch string) *Session {
 	m.sessions[sess.ID] = sess
 
 	if m.broker != nil {
+		m.broker.InitSessionBuffer(sess.ID, 100)
 		topic := fmt.Sprintf("session.%s.created", sess.ID)
 		_, _ = m.broker.Publish(topic, sess.ID, map[string]any{
 			"session_id":  sess.ID,

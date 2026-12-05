@@ -237,16 +237,16 @@ The roadmap is strictly guided by the architectural invariants defined in `docs/
 
 #### Milestone 2.1: Multi-Client Session Multiplexing & Detached Execution
 
-- [ ] Implement client registry in `agentd`:
+- [x] Implement client registry in `agentd`:
   - Track active client connections, IDs, and subscribed sessions.
   - Multiple clients can subscribe to the exact same `session_id`.
   - Broadcast session deltas to all subscribed clients concurrently.
-- [ ] Detached lifecycle:
+- [x] Detached lifecycle:
   - When all clients disconnect from a running session, the session continues uninterrupted in the daemon.
-- [ ] In-memory ring buffer & session rehydration:
+- [x] In-memory ring buffer & session rehydration:
   - Maintain ring buffer of last 100 events per session in memory.
   - Re-attachment protocol: Client sends `session.attach`; daemon responds with catch-up state snapshot from SQLite + recent event ring buffer, then transitions to live stream.
-- [ ] CLI Session Commands:
+- [x] CLI Session Commands:
   - `loki sessions`: List active and historical sessions, status, and directory.
   - `loki attach <id>`: Attach to a running or completed session.
   - `loki kill <id>`: Abort and cancel a running session.

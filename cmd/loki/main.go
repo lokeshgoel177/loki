@@ -2,6 +2,7 @@ package main
 
 import (
 	"context"
+	"encoding/json"
 	"flag"
 	"fmt"
 	"os"
@@ -18,11 +19,12 @@ func main() {
 	configPath := flag.String("config", "", "Path to loki configuration file")
 	newSession := flag.Bool("new", false, "Start a new session")
 	sessionID := flag.String("session", "", "Resume an existing session by ID")
+	focus := flag.String("focus", "", "Focus area for compact command")
 	flag.Parse()
 
-	prompt := strings.TrimSpace(strings.Join(flag.Args(), " "))
-	if prompt == "" && !*newSession && *sessionID == "" {
-		fmt.Fprintln(os.Stderr, "Usage: loki [--new] [--session <id>] [--config <path>] [prompt]")
+	args := flag.Args()
+	if len(args) == 0 && !*newSession && *sessionID == "" {
+		fmt.Fprintln(os.Stderr, "Usage: loki [--new] [--session <id>] [--config <path>] [prompt | sessions | attach <id> | kill <id> | logs <id> | compact | status]")
 		os.Exit(2)
 	}
 
@@ -42,6 +44,92 @@ func main() {
 	ctx, cancel := context.WithCancel(context.Background())
 	defer cancel()
 
+	if len(args) > 0 {
+		switch args[0] {
+		case "sessions":
+			list, err := c.ListSessions(ctx)
+			if err != nil {
+				fmt.Fprintf(os.Stderr, "loki: list sessions failed: %v\n", err)
+				os.Exit(1)
+			}
+			for _, s := range list {
+				fmt.Printf("%s\t%s\tactive=%v\t%s\n", s.ID, s.State, s.Active, s.WorkingDir)
+			}
+			return
+
+		case "attach":
+			if len(args) < 2 {
+				fmt.Fprintln(os.Stderr, "Usage: loki attach <session_id>")
+				os.Exit(2)
+			}
+			snap, err := c.AttachSession(ctx, args[1], 0)
+			if err != nil {
+				fmt.Fprintf(os.Stderr, "loki: attach failed: %v\n", err)
+				os.Exit(1)
+			}
+			fmt.Printf("attached to %s (state=%s, dir=%s, replay=%d)\n", snap.SessionID, snap.State, snap.WorkingDir, len(snap.ReplayEvents))
+			if err := client.RenderStream(ctx, c, snap.SessionID, os.Stdout); err != nil && ctx.Err() == nil {
+				fmt.Fprintf(os.Stderr, "loki: stream error: %v\n", err)
+				os.Exit(1)
+			}
+			return
+
+		case "kill":
+			if len(args) < 2 {
+				fmt.Fprintln(os.Stderr, "Usage: loki kill <session_id>")
+				os.Exit(2)
+			}
+			if err := c.KillSession(ctx, args[1]); err != nil {
+				fmt.Fprintf(os.Stderr, "loki: kill failed: %v\n", err)
+				os.Exit(1)
+			}
+			fmt.Printf("killed %s\n", args[1])
+			return
+
+		case "logs":
+			if len(args) < 2 {
+				fmt.Fprintln(os.Stderr, "Usage: loki logs <session_id>")
+				os.Exit(2)
+			}
+			msgs, err := c.GetLogs(ctx, args[1])
+			if err != nil {
+				fmt.Fprintf(os.Stderr, "loki: logs failed: %v\n", err)
+				os.Exit(1)
+			}
+			for _, raw := range msgs {
+				var m map[string]any
+				if json.Unmarshal(raw, &m) == nil {
+					fmt.Printf("[%v] %v\n", m["Role"], m["Content"])
+				}
+			}
+			return
+
+		case "compact":
+			if *sessionID == "" {
+				fmt.Fprintln(os.Stderr, "Usage: loki --session <id> compact [--focus=<area>]")
+				os.Exit(2)
+			}
+			if err := c.CompactSession(ctx, *sessionID, *focus); err != nil {
+				fmt.Fprintf(os.Stderr, "loki: compact failed: %v\n", err)
+				os.Exit(1)
+			}
+			fmt.Printf("compacted %s\n", *sessionID)
+			return
+
+		case "status":
+			st, err := c.DaemonStatus(ctx)
+			if err != nil {
+				fmt.Fprintf(os.Stderr, "loki: status failed: %v\n", err)
+				os.Exit(1)
+			}
+			fmt.Printf("pid=%d uptime=%ds active_sessions=%d clients=%d alloc=%.2fMB sys=%.2fMB\n",
+				st.PID, st.UptimeSeconds, st.ActiveSessions, st.ConnectedClients,
+				float64(st.AllocBytes)/(1024*1024), float64(st.SysBytes)/(1024*1024))
+			return
+		}
+	}
+
+	prompt := strings.TrimSpace(strings.Join(args, " "))
 	activeSession := strings.TrimSpace(*sessionID)
 	if activeSession != "" && !*newSession {
 		if err := c.ResumeSession(ctx, activeSession); err != nil {
