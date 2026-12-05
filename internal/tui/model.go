@@ -300,8 +300,8 @@ func (m *Model) handleDaemonEvent(env *protocol.MessageEnvelope) {
 	switch env.Method {
 	case "message.delta":
 		if d, ok := payload["delta"].(string); ok {
-			if len(m.chatLines) == 0 {
-				m.chatLines = append(m.chatLines, d)
+			if len(m.chatLines) == 0 || strings.HasPrefix(m.chatLines[len(m.chatLines)-1], "You: ") || strings.HasPrefix(m.chatLines[len(m.chatLines)-1], "[") {
+				m.chatLines = append(m.chatLines, "Loki: "+d)
 			} else {
 				m.chatLines[len(m.chatLines)-1] += d
 			}
@@ -319,6 +319,15 @@ func (m *Model) handleDaemonEvent(env *protocol.MessageEnvelope) {
 	case "tool.completed":
 		name, _ := payload["tool"].(string)
 		m.AppendToolLine(fmt.Sprintf("[done] %s", name))
+	case "tool.error":
+		name, _ := payload["tool"].(string)
+		errMsg, _ := payload["error"].(string)
+		m.AppendToolLine(fmt.Sprintf("[error] %s: %s", name, errMsg))
+	case "session.failed":
+		errMsg, _ := payload["error"].(string)
+		m.AppendChatLine("[error] " + errMsg)
+	case "session.finished":
+		m.AppendChatLine("")
 	case "permission.requested":
 		reqID, _ := payload["request_id"].(string)
 		toolName, _ := payload["tool_name"].(string)

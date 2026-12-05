@@ -23,15 +23,24 @@ export class LokiSidebarProvider implements vscode.WebviewViewProvider {
 
     webviewView.webview.onDidReceiveMessage(async (msg) => {
       if (msg.type === 'sendPrompt') {
-        if (!this.activeSessionId) {
-          const cwd = vscode.workspace.workspaceFolders?.[0]?.uri.fsPath ?? '';
-          const res = await this.client.call<{ session_id: string }>('session.create', { working_dir: cwd });
-          this.activeSessionId = res.session_id;
+        try {
+          await this.client.connect();
+          if (!this.activeSessionId) {
+            const cwd = vscode.workspace.workspaceFolders?.[0]?.uri.fsPath ?? '';
+            const res = await this.client.call<{ session_id: string }>('session.create', { working_dir: cwd });
+            this.activeSessionId = res.session_id;
+            this.view?.webview.postMessage({ type: 'sessionChanged', sessionId: this.activeSessionId });
+          }
+          await this.client.call('session.prompt', {
+            session_id: this.activeSessionId,
+            prompt: msg.prompt,
+          });
+        } catch (err) {
+          this.view?.webview.postMessage({
+            type: 'daemonEvent',
+            env: { method: 'session.failed', params: { error: String(err) } },
+          });
         }
-        await this.client.call('session.prompt', {
-          session_id: this.activeSessionId,
-          prompt: msg.prompt,
-        });
       } else if (msg.type === 'listSessions') {
         const sessions = await this.client.call('session.list');
         this.view?.webview.postMessage({ type: 'sessionsList', sessions });
@@ -81,6 +90,12 @@ export class LokiSidebarProvider implements vscode.WebviewViewProvider {
           log.textContent += '\\n[tool] ' + (ev.params?.tool || '') + '...\\n';
         } else if (ev.method === 'tool.completed') {
           log.textContent += '[tool] ' + (ev.params?.tool || '') + ' done\\n';
+        } else if (ev.method === 'tool.error') {
+          log.textContent += '[tool error] ' + (ev.params?.error || '') + '\\n';
+        } else if (ev.method === 'session.failed') {
+          log.textContent += '\\n[error] ' + (ev.params?.error || 'unknown error') + '\\n';
+        } else if (ev.method === 'session.finished') {
+          log.textContent += '\\n';
         }
       }
     });

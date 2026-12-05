@@ -16,7 +16,8 @@ export interface MessageEnvelope {
 
 export function defaultSocketPath(): string {
   if (process.platform === 'win32') {
-    return '\\\\.\\pipe\\loki-agentd';
+    const user = os.userInfo().username || process.env.USERNAME || 'default';
+    return `\\\\.\\pipe\\loki-agentd-${user}`;
   }
   return path.join(os.homedir(), '.loki', 'agentd.sock');
 }

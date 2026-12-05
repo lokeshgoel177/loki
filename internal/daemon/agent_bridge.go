@@ -4,6 +4,7 @@ import (
 	"context"
 	"encoding/json"
 	"fmt"
+	"log/slog"
 	"os"
 
 	"github.com/lokeshgoel177/loki/internal/agent"
@@ -139,6 +140,7 @@ func (s *Server) runSessionPrompt(sess *session.Session, prompt string) {
 
 		provider, model, err := selectProviderFromEnv()
 		if err != nil {
+			slog.Error("failed to initialize LLM provider", "session_id", sess.ID, "error", err)
 			_, _ = s.broker.Publish(fmt.Sprintf("session.%s.session.failed", sess.ID), sess.ID, map[string]any{
 				"session_id": sess.ID,
 				"error":      err.Error(),
@@ -146,6 +148,7 @@ func (s *Server) runSessionPrompt(sess *session.Session, prompt string) {
 			return
 		}
 		if provider == nil {
+			slog.Warn("no LLM API key configured in agentd environment", "session_id", sess.ID)
 			_, _ = s.broker.Publish(fmt.Sprintf("session.%s.message.delta", sess.ID), sess.ID, map[string]any{
 				"session_id": sess.ID,
 				"delta":      "No LLM API key configured. Set GEMINI_API_KEY (or GOOGLE_API_KEY / ANTHROPIC_API_KEY) and restart agentd.",
@@ -155,6 +158,8 @@ func (s *Server) runSessionPrompt(sess *session.Session, prompt string) {
 			})
 			return
 		}
+
+		slog.Info("running session prompt", "session_id", sess.ID, "model", model, "working_dir", sess.WorkingDir)
 
 		agentsMD, _, _ := lokictx.LoadAgentsMD(sess.WorkingDir, sess.WorkingDir, s.cfg.ConfigDir)
 		reg := tools.NewDefaultRegistry(sess.WorkingDir)
@@ -174,12 +179,14 @@ func (s *Server) runSessionPrompt(sess *session.Session, prompt string) {
 
 		updated, runErr := eng.RunTurn(sess.Context(), sess, history, prompt)
 		if runErr != nil {
+			slog.Error("session prompt failed", "session_id", sess.ID, "error", runErr)
 			_, _ = s.broker.Publish(fmt.Sprintf("session.%s.session.failed", sess.ID), sess.ID, map[string]any{
 				"session_id": sess.ID,
 				"error":      runErr.Error(),
 			})
 			return
 		}
+		slog.Info("session prompt finished", "session_id", sess.ID)
 
 		rawHist := make([]any, len(updated))
 		for i, m := range updated {
