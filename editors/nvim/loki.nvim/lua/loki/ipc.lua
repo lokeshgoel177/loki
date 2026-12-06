@@ -27,6 +27,11 @@ function M.new(socket_path)
     next_id = 0,
     pending = {},
     on_event = nil,
+    on_state = nil,
+    disposed = false,
+    reconnect_attempt = 0,
+    reconnect_timer = nil,
+    ping_timer = nil,
   }, Client)
 end
 
@@ -45,9 +50,19 @@ function Client:connect(cb)
     end
 
     self.pipe = pipe
+    self.reconnect_attempt = 0
+    if self.reconnect_timer then
+      self.reconnect_timer:stop()
+      self.reconnect_timer:close()
+      self.reconnect_timer = nil
+    end
+    self:_start_heartbeat()
+    if self.on_state then
+      vim.schedule(function() self.on_state("connected") end)
+    end
     pipe:read_start(function(rerr, chunk)
       if rerr or not chunk then
-        self:close()
+        self:close(false)
         return
       end
       self.buf = self.buf .. chunk
@@ -70,9 +85,13 @@ function Client:_drain_frames()
     local ok, env = pcall(vim.json.decode, payload)
     if ok and type(env) == "table" then
       if env.id and env.id ~= "" and self.pending[env.id] then
-        local cb = self.pending[env.id]
+        local entry = self.pending[env.id]
         self.pending[env.id] = nil
-        vim.schedule(function() cb(env.error, env.result) end)
+        if entry.timer then
+          entry.timer:stop()
+          entry.timer:close()
+        end
+        vim.schedule(function() entry.cb(env.error, env.result) end)
       elseif env.method and self.on_event then
         vim.schedule(function() self.on_event(env) end)
       end
@@ -80,7 +99,7 @@ function Client:_drain_frames()
   end
 end
 
-function Client:call(method, params, cb)
+function Client:call(method, params, cb, timeout_ms)
   if not self.pipe then
     if cb then cb({ message = "not connected to agentd" }, nil) end
     return
@@ -89,7 +108,21 @@ function Client:call(method, params, cb)
   self.next_id = self.next_id + 1
   local id = "nvim-" .. tostring(self.next_id)
   if cb then
-    self.pending[id] = cb
+    local entry = { cb = cb, timer = nil }
+    local ms = timeout_ms or 15000
+    if ms > 0 then
+      local t = uv.new_timer()
+      t:start(ms, 0, function()
+        t:stop()
+        t:close()
+        if self.pending[id] then
+          self.pending[id] = nil
+          vim.schedule(function() cb({ message = "RPC timeout: " .. method }, nil) end)
+        end
+      end)
+      entry.timer = t
+    end
+    self.pending[id] = entry
   end
 
   local body = vim.json.encode({
@@ -101,11 +134,80 @@ function Client:call(method, params, cb)
   self.pipe:write(encode_u32_be(#body) .. body)
 end
 
-function Client:close()
+function Client:_start_heartbeat()
+  if self.ping_timer then
+    self.ping_timer:stop()
+    self.ping_timer:close()
+    self.ping_timer = nil
+  end
+  local t = uv.new_timer()
+  t:start(15000, 15000, function()
+    if not self.pipe or self.disposed then
+      return
+    end
+    self:call("ping", nil, function(err)
+      if err and self.pipe then
+        self:close(false)
+      end
+    end, 3000)
+  end)
+  self.ping_timer = t
+end
+
+function Client:_schedule_reconnect()
+  if self.disposed or self.reconnect_timer then
+    return
+  end
+  local delay = math.min(500 * (2 ^ self.reconnect_attempt), 15000)
+  self.reconnect_attempt = self.reconnect_attempt + 1
+  if self.on_state then
+    vim.schedule(function() self.on_state("reconnecting") end)
+  end
+  local t = uv.new_timer()
+  t:start(delay, 0, function()
+    t:stop()
+    t:close()
+    self.reconnect_timer = nil
+    if not self.disposed and not self.pipe then
+      self:connect(function(err)
+        if err and not self.disposed then
+          self:_schedule_reconnect()
+        end
+      end)
+    end
+  end)
+  self.reconnect_timer = t
+end
+
+function Client:close(intentional)
+  if intentional then
+    self.disposed = true
+  end
+  if self.ping_timer then
+    self.ping_timer:stop()
+    self.ping_timer:close()
+    self.ping_timer = nil
+  end
   if self.pipe then
     pcall(function() self.pipe:read_stop() end)
     pcall(function() self.pipe:close() end)
     self.pipe = nil
+  end
+  for id, entry in pairs(self.pending) do
+    self.pending[id] = nil
+    if entry.timer then
+      entry.timer:stop()
+      entry.timer:close()
+    end
+    if entry.cb then
+      vim.schedule(function() entry.cb({ message = "IPC connection closed" }, nil) end)
+    end
+  end
+  if self.on_state then
+    vim.schedule(function() self.on_state("disconnected") end)
+  end
+  if not intentional and not self.disposed then
+    self:_schedule_reconnect()
   end
 end
 

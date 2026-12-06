@@ -65,6 +65,9 @@ function M.setup(opts)
   }, opts or {})
 
   M.client = ipc.new(M.config.socket_path)
+  M.client.on_state = function(state)
+    M.connected = (state == "connected")
+  end
   M.client.on_event = function(env)
     if env.method == "message.delta" and env.params and env.params.delta then
       append_chat(vim.split(env.params.delta, "\n", { plain = true }))

@@ -62,8 +62,13 @@ export class IpcClient extends EventEmitter {
   private socket: net.Socket | null = null;
   private buffer: Buffer = Buffer.alloc(0);
   private nextId = 0;
-  private pending = new Map<string, { resolve: (v: unknown) => void; reject: (e: Error) => void }>();
+  private pending = new Map<string, { resolve: (v: unknown) => void; reject: (e: Error) => void; timer?: NodeJS.Timeout }>();
   private readonly socketPath: string;
+  private disposed = false;
+  private connectingPromise: Promise<void> | null = null;
+  private reconnectTimer: NodeJS.Timeout | null = null;
+  private pingTimer: NodeJS.Timeout | null = null;
+  private reconnectAttempt = 0;
 
   constructor(
     socketPath?: string,
@@ -73,10 +78,27 @@ export class IpcClient extends EventEmitter {
     this.socketPath = socketPath ?? resolveSocketPath(daemonBinDir);
   }
 
+  public isConnected(): boolean {
+    return this.socket !== null;
+  }
+
   public async connect(): Promise<void> {
+    if (this.disposed) {
+      throw new Error('IpcClient is disposed');
+    }
     if (this.socket) {
       return;
     }
+    if (this.connectingPromise) {
+      return this.connectingPromise;
+    }
+    this.connectingPromise = this.connectInternal().finally(() => {
+      this.connectingPromise = null;
+    });
+    return this.connectingPromise;
+  }
+
+  private async connectInternal(): Promise<void> {
     try {
       await this.dialOnce();
     } catch (err) {
@@ -122,6 +144,12 @@ export class IpcClient extends EventEmitter {
       const sock = net.createConnection(this.socketPath);
       sock.once('connect', () => {
         this.socket = sock;
+        this.reconnectAttempt = 0;
+        if (this.reconnectTimer) {
+          clearTimeout(this.reconnectTimer);
+          this.reconnectTimer = null;
+        }
+        this.startHeartbeat();
         this.emit('connected');
         resolve();
       });
@@ -133,16 +161,64 @@ export class IpcClient extends EventEmitter {
       sock.on('data', (chunk: Buffer) => this.onData(chunk));
       sock.on('close', () => {
         this.socket = null;
+        this.stopHeartbeat();
         for (const [, p] of this.pending) {
+          if (p.timer) {
+            clearTimeout(p.timer);
+          }
           p.reject(new Error('IPC connection closed'));
         }
         this.pending.clear();
         this.emit('disconnected');
+        if (!this.disposed) {
+          this.scheduleReconnect();
+        }
       });
     });
   }
 
-  public call<T = unknown>(method: string, params?: unknown): Promise<T> {
+  private startHeartbeat(): void {
+    this.stopHeartbeat();
+    this.pingTimer = setInterval(() => {
+      if (!this.socket || this.disposed) {
+        return;
+      }
+      this.call('ping', undefined, 3000).catch(() => {
+        this.socket?.destroy();
+      });
+    }, 15000);
+    this.pingTimer.unref();
+  }
+
+  private stopHeartbeat(): void {
+    if (this.pingTimer) {
+      clearInterval(this.pingTimer);
+      this.pingTimer = null;
+    }
+  }
+
+  private scheduleReconnect(): void {
+    if (this.reconnectTimer || this.disposed) {
+      return;
+    }
+    const delayMs = Math.min(500 * Math.pow(2, this.reconnectAttempt), 15000);
+    this.reconnectAttempt++;
+    this.emit('reconnecting', { attempt: this.reconnectAttempt, delayMs });
+    this.reconnectTimer = setTimeout(() => {
+      this.reconnectTimer = null;
+      if (this.disposed || this.socket) {
+        return;
+      }
+      this.dialOnce().catch(() => {
+        if (!this.disposed) {
+          this.scheduleReconnect();
+        }
+      });
+    }, delayMs);
+    this.reconnectTimer.unref();
+  }
+
+  public call<T = unknown>(method: string, params?: unknown, timeoutMs = 15000): Promise<T> {
     if (!this.socket) {
       return Promise.reject(new Error('Not connected to agentd'));
     }
@@ -158,15 +234,30 @@ export class IpcClient extends EventEmitter {
     header.writeUInt32BE(body.length, 0);
 
     return new Promise<T>((resolve, reject) => {
+      const timer = timeoutMs > 0
+        ? setTimeout(() => {
+            if (this.pending.delete(id)) {
+              reject(new Error(`RPC timeout after ${timeoutMs}ms: ${method}`));
+            }
+          }, timeoutMs)
+        : undefined;
+
       this.pending.set(id, {
         resolve: resolve as (v: unknown) => void,
         reject,
+        timer,
       });
       this.socket!.write(Buffer.concat([header, body]));
     });
   }
 
   public dispose(): void {
+    this.disposed = true;
+    this.stopHeartbeat();
+    if (this.reconnectTimer) {
+      clearTimeout(this.reconnectTimer);
+      this.reconnectTimer = null;
+    }
     this.socket?.destroy();
     this.socket = null;
   }
@@ -185,6 +276,9 @@ export class IpcClient extends EventEmitter {
       if (env.id && this.pending.has(env.id)) {
         const entry = this.pending.get(env.id)!;
         this.pending.delete(env.id);
+        if (entry.timer) {
+          clearTimeout(entry.timer);
+        }
         if (env.error) {
           entry.reject(new Error(env.error.message));
         } else {
