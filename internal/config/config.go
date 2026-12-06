@@ -140,6 +140,9 @@ func Load(path string) (*Config, error) {
 	data, err := os.ReadFile(path)
 	if err != nil {
 		if errors.Is(err, os.ErrNotExist) {
+			if sock := os.Getenv("LOKI_SOCKET_PATH"); sock != "" {
+				cfg.SocketPath = sock
+			}
 			return cfg, nil
 		}
 		return nil, fmt.Errorf("config: failed to read config file %q: %w", path, err)
@@ -147,6 +150,10 @@ func Load(path string) (*Config, error) {
 
 	if err := json.Unmarshal(data, cfg); err != nil {
 		return nil, fmt.Errorf("config: failed to parse config JSON in %q: %w", path, err)
+	}
+
+	if sock := os.Getenv("LOKI_SOCKET_PATH"); sock != "" {
+		cfg.SocketPath = sock
 	}
 
 	return cfg, nil

@@ -59,6 +59,15 @@ func main() {
 		handleModelsCLI(*configPath, args[1:])
 		return
 	}
+	if len(args) > 0 && args[0] == "socket-path" {
+		cfg, err := config.Load(*configPath)
+		if err != nil {
+			fmt.Fprintf(os.Stderr, "loki: failed to load config: %v\n", err)
+			os.Exit(1)
+		}
+		fmt.Println(cfg.SocketPath)
+		return
+	}
 	if len(args) > 0 && args[0] == "init" {
 		cwd, _ := os.Getwd()
 		content := share.GenerateStarterAgentsMD(cwd)

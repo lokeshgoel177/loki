@@ -17,11 +17,45 @@ export interface MessageEnvelope {
 }
 
 export function defaultSocketPath(): string {
+  if (process.env.LOKI_SOCKET_PATH) {
+    return process.env.LOKI_SOCKET_PATH;
+  }
   if (process.platform === 'win32') {
     const user = os.userInfo().username || process.env.USERNAME || 'default';
     return `\\\\.\\pipe\\loki-agentd-${user}`;
   }
+  if (process.env.XDG_RUNTIME_DIR) {
+    return path.join(process.env.XDG_RUNTIME_DIR, 'loki', 'agentd.sock');
+  }
   return path.join(os.homedir(), '.loki', 'agentd.sock');
+}
+
+export function resolveSocketPath(daemonBinDir?: string): string {
+  const exeName = process.platform === 'win32' ? 'loki.exe' : 'loki';
+  const candidates: string[] = [];
+  if (daemonBinDir) {
+    const candidate = path.join(daemonBinDir, exeName);
+    if (fs.existsSync(candidate)) {
+      candidates.push(candidate);
+    }
+  }
+  candidates.push(exeName);
+
+  for (const cmd of candidates) {
+    try {
+      const out = cp.execFileSync(cmd, ['socket-path'], {
+        encoding: 'utf8',
+        timeout: 2000,
+        windowsHide: true,
+      }).trim();
+      if (out) {
+        return out;
+      }
+    } catch {
+      // Fall back to next candidate or platform default.
+    }
+  }
+  return defaultSocketPath();
 }
 
 export class IpcClient extends EventEmitter {
@@ -29,12 +63,14 @@ export class IpcClient extends EventEmitter {
   private buffer: Buffer = Buffer.alloc(0);
   private nextId = 0;
   private pending = new Map<string, { resolve: (v: unknown) => void; reject: (e: Error) => void }>();
+  private readonly socketPath: string;
 
   constructor(
-    private readonly socketPath: string = defaultSocketPath(),
+    socketPath?: string,
     private readonly daemonBinDir?: string
   ) {
     super();
+    this.socketPath = socketPath ?? resolveSocketPath(daemonBinDir);
   }
 
   public async connect(): Promise<void> {

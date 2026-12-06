@@ -13,8 +13,24 @@ local M = {
 }
 
 local function default_socket_path()
+  if vim.env.LOKI_SOCKET_PATH and vim.env.LOKI_SOCKET_PATH ~= "" then
+    return vim.env.LOKI_SOCKET_PATH
+  end
+  if vim.fn.executable("loki") == 1 then
+    local out = vim.fn.system({ "loki", "socket-path" })
+    if vim.v.shell_error == 0 then
+      local trimmed = vim.trim(out)
+      if trimmed ~= "" then
+        return trimmed
+      end
+    end
+  end
   if vim.fn.has("win32") == 1 then
-    return [[\\.\pipe\loki-agentd]]
+    local user = vim.env.USERNAME or os.getenv("USERNAME") or "default"
+    return string.format([[\\.\pipe\loki-agentd-%s]], user)
+  end
+  if vim.env.XDG_RUNTIME_DIR and vim.env.XDG_RUNTIME_DIR ~= "" then
+    return vim.env.XDG_RUNTIME_DIR .. "/loki/agentd.sock"
   end
   return vim.fn.expand("~/.loki/agentd.sock")
 end
