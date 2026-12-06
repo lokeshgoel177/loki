@@ -785,3 +785,35 @@ Every milestone must satisfy the following criteria prior to merging and release
 - **Branching Strategy:** Feature branches branched from `master` (`feat/<feature-name>`, `fix/<bug-name>`).
 - **Code Standards:** Strictly formatted with `gofmt`, checked with `golangci-lint` (including `govet`, `staticcheck`, `errcheck`, and `gosec`).
 - **Documentation Updates:** Any architectural changes must be reflected in `docs/DESIGN.md` and tracked in `docs/roadmap.md`.
+
+---
+
+## 9. Hardening & UX Polish Roadmap (Phase 11)
+
+### Milestone 11.1: Core IPC, Streaming & CLI Foundation
+
+- [x] **Unify Daemon Socket Discovery:** Expose `loki socket-path` and `LOKI_SOCKET_PATH` override; update VS Code (`ipcClient.ts`) and Neovim (`init.lua`) to resolve canonical socket/named-pipe paths dynamically with platform-accurate fallbacks (`$XDG_RUNTIME_DIR/loki/agentd.sock`, `\\.\pipe\loki-agentd-<username>`).
+- [x] **Fix CLI Flag Parsing & Help:** Migrate `cmd/loki` to Cobra (`cmd/loki/cli.go`) so flags work after positional arguments (`loki run "prompt" --format json`), with per-command `--help`, `--version`, examples, and shell completion.
+- [x] **Eliminate Dropped Streaming Events:** Replace silent 64-slot channel drops in `internal/client/client.go` with a bounded overflow queue + `eventPump`, `seq_id` tracking (`LastSeqID`), and explicit `events.dropped` notifications.
+- [x] **Client Reconnection & RPC Timeouts:** Add per-call RPC timeouts, periodic `ping` heartbeats, and exponential-backoff reconnection in VS Code (`ipcClient.ts`) and Neovim (`ipc.lua`).
+
+### Milestone 11.2: Reliability Feedback, Diagnostics & Auth UX
+
+- [ ] **Daemon Diagnostics & Logs (`loki doctor`, `loki logs daemon`):** Verify config validity, active credential source (CLI env vs `.env` vs `auth.json` vault), provider readiness before running prompts, `agentd` socket reachability + `ping`, and tail `~/.loki/agentd.log`.
+- [ ] **Interactive Credential UX (`loki auth login`, `loki auth status`):** Support masked terminal API key input (`golang.org/x/term`) instead of exposing keys in `argv`, and report active credential sources per provider.
+- [ ] **Guided First-Run Setup (`loki setup`):** Interactive onboarding covering provider credentials, default model selection, `AGENTS.md` generation, MCP check, and IPC smoke test.
+
+### Milestone 11.3: TUI & Terminal UX Polish
+
+- [ ] **Consistent Error Surfacing & Predictable Interrupts (`internal/tui/model.go`):** Surface RPC errors (`SendPrompt`, mode switches, branch operations) inline with retry guidance, and distinguish `Esc` (cancel active turn) from `Ctrl+C` (confirm before quitting when active).
+- [ ] **Terminal Markdown & Session Discovery:** Add incremental terminal markdown rendering alongside `internal/tui/diff.go`, and upgrade `loki sessions` / `loki attach` with relative timestamps, workspace/branch labels, active markers, and interactive selection.
+- [ ] **Destructive Action Confirmations:** Add confirmation prompts and preview summaries for `kill`, `undo`/`redo`, and `export`/`share`.
+
+### Milestone 11.4: Editor Parity (VS Code & Neovim)
+
+- [ ] **VS Code Extension (`editors/vscode/loki-vscode`):** Wire `loki.sendContext` in `contextProvider.ts` to attach file/selection/diagnostics to prompts, add Accept/Reject/Apply controls in `diffProvider.ts`, and upgrade `sidebarProvider.ts` with session switching, cancel button, model/mode controls, permission approvals, and markdown/copy actions.
+- [ ] **Neovim Plugin (`editors/nvim/loki.nvim`):** Add daemon auto-spawn, session picker (`vim.ui.select`), cancel/queue controls, permission prompt UI, diff accept/reject, and configurable keymaps/split options.
+
+### Milestone 11.5: Documentation & Feature Matrix
+
+- [ ] **Practical User Documentation (`README.md`):** Add installation steps, working-today feature matrix, Windows named-pipe vs Unix socket notes, `.env` / `auth` priority, VS Code & Neovim setup, and troubleshooting with `loki doctor`.
