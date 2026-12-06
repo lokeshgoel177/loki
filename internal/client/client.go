@@ -16,6 +16,11 @@ import (
 	"github.com/lokeshgoel177/loki/internal/protocol"
 )
 
+const (
+	defaultEventChanCap = 512
+	maxOverflowQueue    = 4096
+)
+
 // Client is a thin IPC client for communicating with agentd.
 type Client struct {
 	cfg       *config.Config
@@ -27,8 +32,14 @@ type Client struct {
 	nextID  int
 	pending map[string]chan *protocol.MessageEnvelope
 
-	events chan *protocol.MessageEnvelope
-	done   chan struct{}
+	events        chan *protocol.MessageEnvelope
+	done          chan struct{}
+	eventMu       sync.Mutex
+	eventQueue    []*protocol.MessageEnvelope
+	eventNotify   chan struct{}
+	droppedEvents uint64
+	dropNoticeDue bool
+	lastSeq       map[string]uint64
 }
 
 // Connect ensures agentd is running (auto-spawning if needed), dials IPC, and
@@ -58,15 +69,18 @@ func Dial(cfg *config.Config, transport ipc.Transport) (*Client, error) {
 	}
 
 	c := &Client{
-		cfg:       cfg,
-		transport: transport,
-		conn:      conn,
-		fc:        protocol.NewFramedConn(conn),
-		pending:   make(map[string]chan *protocol.MessageEnvelope),
-		events:    make(chan *protocol.MessageEnvelope, 64),
-		done:      make(chan struct{}),
+		cfg:         cfg,
+		transport:   transport,
+		conn:        conn,
+		fc:          protocol.NewFramedConn(conn),
+		pending:     make(map[string]chan *protocol.MessageEnvelope),
+		events:      make(chan *protocol.MessageEnvelope, defaultEventChanCap),
+		done:        make(chan struct{}),
+		eventNotify: make(chan struct{}, 1),
+		lastSeq:     make(map[string]uint64),
 	}
 
+	go c.eventPump()
 	go c.readLoop()
 
 	ctx, cancel := context.WithTimeout(context.Background(), 3*time.Second)
@@ -89,9 +103,109 @@ func (c *Client) Events() <-chan *protocol.MessageEnvelope {
 	return c.events
 }
 
+// DroppedEvents returns the total number of notifications dropped due to
+// consumer backpressure exceeding the bounded overflow queue.
+func (c *Client) DroppedEvents() uint64 {
+	c.eventMu.Lock()
+	defer c.eventMu.Unlock()
+	return c.droppedEvents
+}
+
+// LastSeqID returns the highest notification sequence ID observed for sessionID.
+func (c *Client) LastSeqID(sessionID string) uint64 {
+	c.eventMu.Lock()
+	defer c.eventMu.Unlock()
+	return c.lastSeq[sessionID]
+}
+
+func (c *Client) enqueueEvent(env *protocol.MessageEnvelope) {
+	c.eventMu.Lock()
+	if env.SeqID > 0 && env.SessionID != "" {
+		if env.SeqID > c.lastSeq[env.SessionID] {
+			c.lastSeq[env.SessionID] = env.SeqID
+		}
+	}
+	if len(c.eventQueue) < maxOverflowQueue {
+		c.eventQueue = append(c.eventQueue, env)
+	} else {
+		c.droppedEvents++
+		c.dropNoticeDue = true
+	}
+	c.eventMu.Unlock()
+
+	select {
+	case c.eventNotify <- struct{}{}:
+	default:
+	}
+}
+
+func (c *Client) eventPump() {
+	defer close(c.events)
+
+	for {
+		c.eventMu.Lock()
+		var batch []*protocol.MessageEnvelope
+		if len(c.eventQueue) > 0 {
+			batch = c.eventQueue
+			c.eventQueue = nil
+		}
+		emitDrop := c.dropNoticeDue
+		dropped := c.droppedEvents
+		if emitDrop {
+			c.dropNoticeDue = false
+		}
+		c.eventMu.Unlock()
+
+		for i, ev := range batch {
+			select {
+			case c.events <- ev:
+			case <-c.done:
+				for _, rest := range batch[i:] {
+					select {
+					case c.events <- rest:
+					default:
+						return
+					}
+				}
+				return
+			}
+		}
+		if emitDrop {
+			raw, _ := json.Marshal(map[string]any{"dropped": dropped})
+			notice := &protocol.MessageEnvelope{
+				JSONRPC: protocol.JSONRPCVersion,
+				Method:  "events.dropped",
+				Params:  raw,
+			}
+			select {
+			case c.events <- notice:
+			case <-c.done:
+				return
+			}
+		}
+
+		select {
+		case <-c.eventNotify:
+		case <-c.done:
+			// Drain any final events queued right before readLoop exited.
+			c.eventMu.Lock()
+			remaining := c.eventQueue
+			c.eventQueue = nil
+			c.eventMu.Unlock()
+			for _, ev := range remaining {
+				select {
+				case c.events <- ev:
+				default:
+					return
+				}
+			}
+			return
+		}
+	}
+}
+
 func (c *Client) readLoop() {
 	defer close(c.done)
-	defer close(c.events)
 
 	for {
 		env, err := c.fc.ReadEnvelope()
@@ -112,10 +226,7 @@ func (c *Client) readLoop() {
 			continue
 		}
 		if env.IsNotification() {
-			select {
-			case c.events <- env:
-			default:
-			}
+			c.enqueueEvent(env)
 		}
 	}
 }
@@ -587,6 +698,8 @@ func RenderStream(ctx context.Context, c *Client, sessionID string, out io.Write
 				name, _ := payload["tool"].(string)
 				errMsg, _ := payload["error"].(string)
 				_, _ = fmt.Fprintf(out, "[tool] %s error: %s\n", name, errMsg)
+			case "events.dropped":
+				_, _ = fmt.Fprintf(out, "\n[warning] some streaming events were dropped (%v)\n", payload["dropped"])
 			case "session.finished":
 				_, _ = fmt.Fprintln(out)
 				return nil

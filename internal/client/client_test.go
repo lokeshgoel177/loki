@@ -13,6 +13,7 @@ import (
 	"github.com/lokeshgoel177/loki/internal/daemon"
 	"github.com/lokeshgoel177/loki/internal/events"
 	"github.com/lokeshgoel177/loki/internal/ipc"
+	"github.com/lokeshgoel177/loki/internal/protocol"
 )
 
 func TestClient_SessionStreamAndCancel(t *testing.T) {
@@ -177,5 +178,37 @@ func TestClient_MultiplexAttachDetachedAndCommands(t *testing.T) {
 	// KillSession
 	if err := c2.KillSession(ctx, sessID); err != nil {
 		t.Fatalf("KillSession: %v", err)
+	}
+}
+
+func TestClient_NoDroppedEventsOnBurst(t *testing.T) {
+	c := &Client{
+		events:      make(chan *protocol.MessageEnvelope, defaultEventChanCap),
+		done:        make(chan struct{}),
+		eventNotify: make(chan struct{}, 1),
+		lastSeq:     make(map[string]uint64),
+	}
+	go c.eventPump()
+
+	const total = 250
+	for i := 1; i <= total; i++ {
+		c.enqueueEvent(&protocol.MessageEnvelope{
+			JSONRPC:   protocol.JSONRPCVersion,
+			Method:    "message.delta",
+			SessionID: "sess-burst",
+			SeqID:     uint64(i),
+		})
+	}
+	close(c.done)
+
+	received := 0
+	for range c.Events() {
+		received++
+	}
+	if received != total {
+		t.Fatalf("received %d events, want %d (dropped=%d)", received, total, c.DroppedEvents())
+	}
+	if got := c.LastSeqID("sess-burst"); got != total {
+		t.Fatalf("LastSeqID = %d, want %d", got, total)
 	}
 }
