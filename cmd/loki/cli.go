@@ -71,6 +71,15 @@ func newRootCmd() *cobra.Command {
 			if len(args) == 0 && !opts.newSession && opts.sessionID == "" && !opts.printMode && opts.mode != "rpc" {
 				return cmd.Help()
 			}
+			if len(args) > 0 || opts.printMode {
+				cfg, err := config.Load(opts.configPath)
+				if err != nil {
+					return fmt.Errorf("failed to load config: %w", err)
+				}
+				if err := checkProviderReadiness(cfg); err != nil {
+					return err
+				}
+			}
 
 			_, c, err := connectDaemon(opts.configPath)
 			if err != nil {
@@ -110,6 +119,8 @@ func newRootCmd() *cobra.Command {
 
 	rootCmd.AddCommand(
 		newRunCmd(opts),
+		newDoctorCmd(opts),
+		newSetupCmd(opts),
 		newSocketPathCmd(opts),
 		newAuthCmd(opts),
 		newModelsCmd(opts),
@@ -198,6 +209,13 @@ func newRunCmd(opts *cliOptions) *cobra.Command {
 		Example: `  loki run "explain main.go" --format json`,
 		Args:    cobra.ArbitraryArgs,
 		RunE: func(cmd *cobra.Command, args []string) error {
+			cfg, err := config.Load(opts.configPath)
+			if err != nil {
+				return fmt.Errorf("failed to load config: %w", err)
+			}
+			if err := checkProviderReadiness(cfg); err != nil {
+				return err
+			}
 			_, c, err := connectDaemon(opts.configPath)
 			if err != nil {
 				return err
@@ -470,10 +488,21 @@ func newKillCmd(opts *cliOptions) *cobra.Command {
 
 func newLogsCmd(opts *cliOptions) *cobra.Command {
 	return &cobra.Command{
-		Use:   "logs <session_id>",
-		Short: "Print conversation logs for a session",
-		Args:  cobra.ExactArgs(1),
+		Use:   "logs <session_id|daemon> [lines]",
+		Short: "Print conversation logs for a session or tail agentd.log",
+		Args:  cobra.RangeArgs(1, 2),
 		RunE: func(cmd *cobra.Command, args []string) error {
+			if args[0] == "daemon" {
+				cfg, err := config.Load(opts.configPath)
+				if err != nil {
+					return fmt.Errorf("failed to load config: %w", err)
+				}
+				countArg := ""
+				if len(args) >= 2 {
+					countArg = args[1]
+				}
+				return printDaemonLogTail(cfg, countArg)
+			}
 			_, c, err := connectDaemon(opts.configPath)
 			if err != nil {
 				return err

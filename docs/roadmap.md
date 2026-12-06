@@ -799,9 +799,9 @@ Every milestone must satisfy the following criteria prior to merging and release
 
 ### Milestone 11.2: Reliability Feedback, Diagnostics & Auth UX
 
-- [ ] **Daemon Diagnostics & Logs (`loki doctor`, `loki logs daemon`):** Verify config validity, active credential source (CLI env vs `.env` vs `auth.json` vault), provider readiness before running prompts, `agentd` socket reachability + `ping`, and tail `~/.loki/agentd.log`.
-- [ ] **Interactive Credential UX (`loki auth login`, `loki auth status`):** Support masked terminal API key input (`golang.org/x/term`) instead of exposing keys in `argv`, and report active credential sources per provider.
-- [ ] **Guided First-Run Setup (`loki setup`):** Interactive onboarding covering provider credentials, default model selection, `AGENTS.md` generation, MCP check, and IPC smoke test.
+- [x] **Daemon Diagnostics & Logs (`loki doctor`, `loki logs daemon`):** Verify config validity, active credential source (CLI env vs `.env` vs `auth.json` vault), provider readiness before running prompts, `agentd` socket reachability + `ping`, and tail `~/.loki/agentd.log`.
+- [x] **Interactive Credential UX (`loki auth login`, `loki auth status`):** Support masked terminal API key input (`golang.org/x/term`) instead of exposing keys in `argv`, and report active credential sources per provider.
+- [x] **Guided First-Run Setup (`loki setup`):** Interactive onboarding covering provider credentials, default model selection, `AGENTS.md` generation, MCP check, and IPC smoke test.
 
 ### Milestone 11.3: TUI & Terminal UX Polish
 

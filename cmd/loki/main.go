@@ -47,25 +47,49 @@ func handleAuthCLI(configPath string, args []string) {
 		return
 	}
 	switch args[0] {
+	case "status":
+		for _, spec := range knownProviders {
+			src := providerCredentialSource(v, spec)
+			if src == "" {
+				src = "not configured"
+			}
+			fmt.Printf("%-10s %s\n", spec.name, src)
+		}
 	case "login":
-		if len(args) < 3 {
-			fmt.Fprintln(os.Stderr, "Usage: loki auth login <provider> <api_key> [profile]")
+		if len(args) < 2 {
+			fmt.Fprintln(os.Stderr, "Usage: loki auth login <provider> [api_key] [profile]")
 			os.Exit(2)
 		}
+		provider := args[1]
+		var apiKey string
 		profile := "default"
-		if len(args) >= 4 {
-			profile = args[3]
+		if len(args) >= 3 {
+			apiKey = args[2]
+			if len(args) >= 4 {
+				profile = args[3]
+			}
+		} else {
+			var rerr error
+			apiKey, rerr = readMaskedSecret(fmt.Sprintf("Enter API key for %s (input hidden): ", provider))
+			if rerr != nil {
+				fmt.Fprintf(os.Stderr, "loki: failed to read API key: %v\n", rerr)
+				os.Exit(1)
+			}
+			if apiKey == "" {
+				fmt.Fprintln(os.Stderr, "loki: API key cannot be empty")
+				os.Exit(2)
+			}
 		}
 		if err := v.Set(auth.Credential{
-			Provider: args[1],
+			Provider: provider,
 			Profile:  profile,
 			Type:     auth.CredentialAPIKey,
-			APIKey:   args[2],
+			APIKey:   apiKey,
 		}); err != nil {
 			fmt.Fprintf(os.Stderr, "loki: auth login failed: %v\n", err)
 			os.Exit(1)
 		}
-		fmt.Printf("stored credentials for %s (%s)\n", args[1], profile)
+		fmt.Printf("stored credentials for %s (%s)\n", provider, profile)
 	case "logout":
 		if len(args) < 2 {
 			fmt.Fprintln(os.Stderr, "Usage: loki auth logout <provider> [profile]")
@@ -86,7 +110,7 @@ func handleAuthCLI(configPath string, args []string) {
 		}
 		fmt.Printf("removed credentials for %s (%s)\n", args[1], profile)
 	default:
-		fmt.Fprintln(os.Stderr, "Usage: loki auth <login|list|logout>")
+		fmt.Fprintln(os.Stderr, "Usage: loki auth <login|list|status|logout>")
 		os.Exit(2)
 	}
 }
