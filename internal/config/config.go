@@ -9,6 +9,7 @@ import (
 	"runtime"
 	"time"
 
+	"github.com/joho/godotenv"
 	"github.com/lokeshgoel177/loki/internal/ipc"
 )
 
@@ -149,6 +150,20 @@ func Load(path string) (*Config, error) {
 	}
 
 	return cfg, nil
+}
+
+// LoadDotEnv loads environment variables from .env files (defaulting to ".env" in
+// the current working directory) as a low-priority fallback. Existing OS or
+// command-line environment variables are never overwritten, and a missing .env
+// file is ignored without error.
+func LoadDotEnv(filenames ...string) error {
+	if err := godotenv.Load(filenames...); err != nil {
+		if errors.Is(err, os.ErrNotExist) {
+			return nil
+		}
+		return fmt.Errorf("config: failed to load .env: %w", err)
+	}
+	return nil
 }
 
 // Helper methods computing canonical runtime file paths

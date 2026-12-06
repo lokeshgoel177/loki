@@ -15,6 +15,10 @@ import (
 )
 
 func main() {
+	if err := config.LoadDotEnv(); err != nil {
+		fmt.Fprintf(os.Stderr, "agentd: warning: %v\n", err)
+	}
+
 	configPath := flag.String("config", "", "Path to loki configuration file")
 	flag.Parse()
 

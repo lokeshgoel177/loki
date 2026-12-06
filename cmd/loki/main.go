@@ -30,6 +30,10 @@ import (
 )
 
 func main() {
+	if err := config.LoadDotEnv(); err != nil {
+		fmt.Fprintf(os.Stderr, "loki: warning: %v\n", err)
+	}
+
 	configPath := flag.String("config", "", "Path to loki configuration file")
 	newSession := flag.Bool("new", false, "Start a new session")
 	sessionID := flag.String("session", "", "Resume an existing session by ID")

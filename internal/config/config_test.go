@@ -126,3 +126,34 @@ func TestLoad_MalformedJSON(t *testing.T) {
 		t.Fatal("expected error parsing malformed JSON, got nil")
 	}
 }
+
+// TestLoadDotEnv verifies .env loading acts as a low-priority fallback and ignores missing files.
+func TestLoadDotEnv(t *testing.T) {
+	missing := filepath.Join(t.TempDir(), "missing.env")
+	if err := config.LoadDotEnv(missing); err != nil {
+		t.Fatalf("expected missing .env to be ignored, got %v", err)
+	}
+
+	envFile := filepath.Join(t.TempDir(), ".env")
+	content := "LOKI_TEST_DOTENV_NEW=from-dotenv\nLOKI_TEST_DOTENV_OVERRIDE=from-dotenv\n"
+	if err := os.WriteFile(envFile, []byte(content), 0o600); err != nil {
+		t.Fatalf("failed to write test .env: %v", err)
+	}
+
+	t.Setenv("LOKI_TEST_DOTENV_OVERRIDE", "from-cli")
+	_ = os.Unsetenv("LOKI_TEST_DOTENV_NEW")
+	t.Cleanup(func() {
+		_ = os.Unsetenv("LOKI_TEST_DOTENV_NEW")
+	})
+
+	if err := config.LoadDotEnv(envFile); err != nil {
+		t.Fatalf("expected LoadDotEnv to succeed, got %v", err)
+	}
+
+	if got := os.Getenv("LOKI_TEST_DOTENV_NEW"); got != "from-dotenv" {
+		t.Errorf("expected LOKI_TEST_DOTENV_NEW=from-dotenv, got %q", got)
+	}
+	if got := os.Getenv("LOKI_TEST_DOTENV_OVERRIDE"); got != "from-cli" {
+		t.Errorf("expected existing env var to take priority (from-cli), got %q", got)
+	}
+}
